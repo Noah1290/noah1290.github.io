@@ -89,6 +89,9 @@
     .paneel { position: fixed; top: 0; right: 0; width: min(620px, 100%); height: 100vh; background: var(--wit);
               box-shadow: -10px 0 30px rgba(0,0,0,0.15); padding: 24px; overflow-y: auto; z-index: 20; }
     .paneel .sluit { float: right; }
+    .onderdeel { border: 1px solid var(--rand); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+    .onderdeel pre.code { font-family: ui-monospace, Menlo, monospace; font-size: 0.78rem; max-height: 220px; overflow: auto; }
+    .onderdeel ul { margin: 6px 0 0 18px; font-size: 0.82rem; color: var(--grijs); }
     .paneel pre { white-space: pre-wrap; background: var(--achtergrond); border: 1px solid var(--rand); border-radius: 8px; padding: 12px; font: inherit; font-size: 0.88rem; }
     .tabjes { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
 
@@ -675,6 +678,9 @@ window.openLead = function (id) {
       ${o.korting ? `<tr><td>Pakketkorting ${inst.korting}%</td><td>-${euro(o.korting)}</td></tr>` : ""}
       <tr><td><strong>Totaal excl. btw</strong></td><td><strong>${euro(o.prijs)}</strong></td></tr></table>` : '<p class="klein">Geen verbeterpunten om te offreren.</p>'}
 
+    <h2>Verbeterpakket <span class="klein">(bouw-agent)</span></h2>
+    <div id="pakketvak"><p class="klein">Pakket laden…</p></div>
+
     <h2>Mails van je secretaresse</h2>
     <div class="tabjes">${Object.keys(m).map(k => `<button class="licht klein" data-mail="${k}">${{ rapport: "Rapport + offerte", opvolgen: "Opvolgen", oplevering: "Oplevering", herscan: "Herscan" }[k]}</button>`).join("")}</div>
     <div id="mailvak"></div>
@@ -689,6 +695,7 @@ window.openLead = function (id) {
       <div class="rij" style="grid-column:1/-1"><button type="submit">Opslaan</button>
         <button type="button" class="licht" id="verwijderLead">Verwijderen</button></div>
     </form>`;
+  laadPakket(id);
   const toonMail = (k) => {
     const x = m[k];
     $("mailvak").innerHTML = `<p class="klein">Onderwerp: <strong>${esc(x.onderwerp)}</strong></p><pre>${esc(x.tekst)}</pre>
@@ -710,6 +717,65 @@ window.openLead = function (id) {
     if (!confirm("Deze aanvraag definitief verwijderen?")) return;
     try { await api("lead", { id, verwijderen: true }); $("paneel").classList.add("verborgen"); await laden(); } catch (err) { alert(err.message); }
   };
+};
+
+// =====================================================================
+// VERBETERPAKKET (bouw-agent + controle-agent in de worker)
+// =====================================================================
+const PSTATUS = { klaar: ["Klaar", "var(--accent)"], controleren: ["Even controleren", "var(--oranje)"], handmatig: ["Handwerk", "var(--grijs)"] };
+
+async function laadPakket(id) {
+  try { const d = await api("pakket?id=" + encodeURIComponent(id)); toonPakket(id, d.pakket); }
+  catch (e) { $("pakketvak").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
+}
+
+window.maakPakket = async function (id) {
+  const knop = $("pakketknop"); if (knop) { knop.disabled = true; knop.textContent = "Bouw-agent is bezig (±20 sec)…"; }
+  try { const d = await api("pakket", { id }); toonPakket(id, d.pakket); }
+  catch (e) { $("pakketvak").innerHTML = `<div class="melding rood">${esc(e.message)}</div><button id="pakketknop" onclick="maakPakket('${id}')">Opnieuw proberen</button>`; }
+};
+
+function toonPakket(id, p) {
+  if (!$("pakketvak")) return;
+  if (!p) {
+    $("pakketvak").innerHTML = `<p class="klein">De bouw-agent maakt alle verbeteringen kant-en-klaar uit de site zelf. De controle-agent haalt er alles uit wat niet op de site staat.</p>
+      <button id="pakketknop" onclick="maakPakket('${id}')">Maak verbeterpakket</button>`;
+    return;
+  }
+  const s = p.samenvatting || {};
+  window._pakket = p;
+  $("pakketvak").innerHTML = `
+    <div class="melding blauw">Gemaakt ${esc(p.gemaakt_op)} · website op ${esc(p.cms)} · <strong>${s.klaar || 0} klaar</strong>, ${s.controleren || 0} even controleren, ${s.handmatig || 0} handwerk</div>
+    ${p.onderdelen.map((o, i) => {
+      const [t, k] = PSTATUS[o.status] || [o.status, "var(--grijs)"];
+      return `<div class="onderdeel">
+        <div class="rij" style="justify-content:space-between"><strong>${esc(o.titel)}</strong><span class="label" style="background:${k}22;color:${k}">${t}</span></div>
+        ${o.lost_op && o.lost_op.length ? `<div class="klein">Lost op: ${o.lost_op.map(esc).join(" · ")}</div>` : ""}
+        ${o.uitleg ? `<p style="margin-top:6px">${esc(o.uitleg)}</p>` : ""}
+        ${o.waar ? `<div class="klein" style="margin-top:4px">Waar: ${esc(o.waar)}</div>` : ""}
+        ${o.nieuw ? `<div class="klein" style="margin-top:6px">Nu: ${esc(o.oud || "(leeg)")}</div><pre>${esc(o.nieuw)}</pre>` : ""}
+        ${o.code ? `<pre class="code">${esc(o.code)}</pre>` : ""}
+        ${o.code || o.nieuw ? `<button class="licht klein" onclick="kopieerOnderdeel(${i}, this)">Kopieer</button>` : ""}
+        ${o.controle && o.controle.length ? `<ul>${o.controle.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
+      </div>`;
+    }).join("")}
+    <div class="rij"><button class="licht" onclick="downloadPakket()">Download alles (.txt)</button>
+      <button class="licht" onclick="if(confirm('Nieuw pakket maken? Het oude wordt vervangen.')) maakPakket('${id}')">Opnieuw maken</button></div>`;
+}
+
+window.kopieerOnderdeel = function (i, knop) {
+  const o = window._pakket.onderdelen[i];
+  navigator.clipboard.writeText(o.code || o.nieuw).then(() => { knop.textContent = "Gekopieerd ✓"; });
+};
+
+window.downloadPakket = function () {
+  const p = window._pakket;
+  const tekst = [`VERBETERPAKKET ${p.website} (${p.gemaakt_op})`, ""].concat(p.onderdelen.map(o =>
+    [`=== ${o.titel} [${o.status}] ===`, o.waar ? `Waar: ${o.waar}` : "", o.uitleg || "", o.nieuw ? `Nieuw: ${o.nieuw}` : "", o.code || "",
+     ...(o.controle || []).map(c => `- ${c}`), ""].filter(Boolean).join("\n"))).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([tekst], { type: "text/plain" }));
+  a.download = `verbeterpakket-${new URL(p.website).hostname}.txt`; a.click();
 };
 
 /** Bij een nieuwe status meteen de datum vastleggen, zodat de planning weet vanaf wanneer. */

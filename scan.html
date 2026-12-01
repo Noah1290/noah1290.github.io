@@ -144,7 +144,7 @@
     <div class="container">
       <span class="label">Gratis · 15 seconden · Geen account nodig</span>
       <h1>Kan AI jouw website lezen?</h1>
-      <p class="sub">Steeds meer klanten vragen ChatGPT of Google Gemini om "een goede kapper in de buurt". Die AI-assistenten kunnen jou alleen aanbevelen als ze je website goed kunnen lezen. Deze scan controleert hoe goed dat lukt, en vraagt live aan ChatGPT, Gemini en Claude of ze jouw bedrijf aanraden.</p>
+      <p class="sub">Steeds meer klanten vragen ChatGPT of Google Gemini om "een goede kapper in de buurt". Die AI-assistenten kunnen jou alleen aanbevelen als ze je website goed kunnen lezen. Deze scan controleert hoe goed dat lukt, en vraagt live aan AI of jouw bedrijf wordt aangeraden.</p>
 
       <form class="scanform" id="scanform">
         <input type="text" id="website" placeholder="jouwbedrijf.nl" autocomplete="url" inputmode="url" required>
@@ -160,7 +160,7 @@
     <div class="kaart uitleg">
       <h3>Wat controleert de scan wel en niet?</h3>
       <p><strong>De websitescan</strong> controleert in zo'n 20 punten of AI-assistenten en zoekmachines je website goed kunnen vinden, lezen, begrijpen en aan je plaats kunnen koppelen. We kijken daarbij naar je homepage, je contactpagina en je diensten- of prijzenpagina. Kon iets niet betrouwbaar gecontroleerd worden, dan telt het niet mee in je score.</p>
-      <p style="margin-top:8px"><strong>De AI-check</strong> stelt ChatGPT, Google Gemini en Claude live de vraag die je klanten ook stellen, met zoeken op internet aan. Je ziet of je bedrijf genoemd wordt en welke bedrijven wel. AI-antwoorden verschillen per keer en per persoon, dus het is een momentopname.</p>
+      <p style="margin-top:8px"><strong>De AI-check</strong> stelt AI-assistenten live de vraag die je klanten ook stellen, met zoeken op internet aan. Welke AI's zijn gevraagd, zie je bij de uitkomst. Je ziet of je bedrijf genoemd wordt en welke bedrijven wel. AI-antwoorden verschillen per keer en per persoon, dus het is een momentopname.</p>
     </div>
   </section>
 
@@ -286,7 +286,7 @@
       return `
         <div class="kaart aicheck" id="aicheck">
           <h3>🤖 Wordt jouw bedrijf aanbevolen door AI?</h3>
-          <p>We stellen ChatGPT, Google Gemini en Claude live de vragen die jouw klanten stellen. We hebben ze alvast bedacht op basis van je website. Kloppen ze niet? Pas ze gerust aan.</p>
+          <p>We stellen AI live de vragen die jouw klanten stellen. We hebben ze alvast bedacht op basis van je website. Kloppen ze niet? Pas ze gerust aan.</p>
           <form id="aiform">
             <label class="naamregel">Bedrijfsnaam<input type="text" id="ai_naam" value="${esc(d.naam || "")}" required></label>
             <div class="vragen">${velden}</div>
