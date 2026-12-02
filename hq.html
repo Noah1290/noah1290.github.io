@@ -85,10 +85,15 @@
     th { color: var(--grijs); font-weight: 600; font-size: 0.8rem; }
     td select { width: auto; padding: 4px 8px; }
 
-    /* Paneel (rechts) */
-    .paneel { position: fixed; top: 0; right: 0; width: min(620px, 100%); height: 100vh; background: var(--wit);
-              box-shadow: -10px 0 30px rgba(0,0,0,0.15); padding: 24px; overflow-y: auto; z-index: 20; }
-    .paneel .sluit { float: right; }
+    /* Klantpagina: een eigen, volledige pagina naast de zijbalk */
+    .paneel { position: fixed; top: 0; left: 220px; right: 0; bottom: 0; background: var(--achtergrond);
+              overflow-y: auto; z-index: 20; }
+    .paneel .kopbalk { position: sticky; top: 0; z-index: 2; background: var(--achtergrond); border-bottom: 1px solid var(--rand);
+              padding: 14px 28px; display: flex; align-items: center; gap: 14px; }
+    .paneel .kopbalk .naam { font-weight: 700; color: var(--donker); }
+    .paneel .inhoud { max-width: 1000px; padding: 24px 28px 60px; }
+    .paneel .inhoud > h2 { margin-top: 28px; }
+    @media (max-width: 860px) { .paneel { left: 0; } }
     .onderdeel { border: 1px solid var(--rand); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
     .onderdeel pre.code { font-family: ui-monospace, Menlo, monospace; font-size: 0.78rem; max-height: 220px; overflow: auto; }
     .onderdeel ul { margin: 6px 0 0 18px; font-size: 0.82rem; color: var(--grijs); }
@@ -664,8 +669,12 @@ window.openLead = function (id) {
   const m = mails(l);
   const taak = planning.taken.find(t => t.lead === id);
   $("paneel").classList.remove("verborgen");
+  $("paneel").scrollTop = 0;
+  if (location.hash !== "#klant=" + encodeURIComponent(id)) history.pushState({ klant: id }, "", "#klant=" + encodeURIComponent(id));
   $("paneel").innerHTML = `
-    <button class="licht klein sluit" onclick="document.getElementById('paneel').classList.add('verborgen')">Sluiten ✕</button>
+    <div class="kopbalk"><button class="licht" onclick="sluitKlant()">← Terug naar aanvragen</button>
+      <span class="naam">${esc(r.naam || l.bedrijf || l.naam)}</span></div>
+    <div class="inhoud">
     <h1>${esc(r.naam || l.bedrijf || l.naam)}</h1>
     <p class="klein">${esc(l.naam)}${l.email ? ` · <a href="mailto:${esc(l.email)}">${esc(l.email)}</a>` : ""}${(r.website || l.website) ? ` · <a href="${esc(r.website || l.website)}" target="_blank">${esc(r.website || l.website)}</a>` : ""}</p>
     <div class="rij" style="margin:12px 0">${statusLabel(l.status || "nieuw")}
@@ -701,7 +710,8 @@ window.openLead = function (id) {
       <label style="grid-column:1/-1">Notities<textarea name="notities">${esc(l.notities || "")}</textarea></label>
       <div class="rij" style="grid-column:1/-1"><button type="submit">Opslaan</button>
         <button type="button" class="licht" id="verwijderLead">Verwijderen</button></div>
-    </form>`;
+    </form>
+    </div>`;
   laadPakket(id);
   laadControle(id);
   const toonMail = (k) => {
@@ -723,7 +733,7 @@ window.openLead = function (id) {
   });
   $("verwijderLead").onclick = async () => {
     if (!confirm("Deze aanvraag definitief verwijderen?")) return;
-    try { await api("lead", { id, verwijderen: true }); $("paneel").classList.add("verborgen"); await laden(); } catch (err) { alert(err.message); }
+    try { await api("lead", { id, verwijderen: true }); sluitKlant(); await laden(); } catch (err) { alert(err.message); }
   };
 };
 
@@ -831,6 +841,20 @@ function toonControle(id, lijst) {
     <div class="rij" style="margin-top:10px">${knop("Opnieuw controleren")}</div>`;
 }
 
+/** Klantpagina sluiten: terug naar de lijst. Werkt ook met de terugknop van de browser en met Esc. */
+window.sluitKlant = function () {
+  $("paneel").classList.add("verborgen");
+  if (location.hash.startsWith("#klant=")) history.pushState({}, "", location.pathname);
+  document.querySelectorAll("nav [data-tab]").forEach(x => x.classList.toggle("actief", x.dataset.tab === "aanvragen"));
+  document.querySelectorAll("main > section").forEach(sec => sec.classList.toggle("verborgen", sec.id !== "tab-aanvragen"));
+};
+window.addEventListener("popstate", () => {
+  const m = location.hash.match(/^#klant=(.+)$/);
+  if (m && leads.some(l => l.id === decodeURIComponent(m[1]))) openLead(decodeURIComponent(m[1]));
+  else $("paneel").classList.add("verborgen");
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("paneel").classList.contains("verborgen")) sluitKlant(); });
+
 /** Bij een nieuwe status meteen de datum vastleggen, zodat de planning weet vanaf wanneer. */
 function stempelDatum(l, status, wijzig) {
   const vandaag = new Date().toISOString();
@@ -898,7 +922,11 @@ function uitloggen(melding) {
 async function start() {
   if (!TOKEN) { uitloggen(); return; }
   $("inlogscherm").classList.add("verborgen"); $("app").classList.remove("verborgen");
-  try { await laden(); } catch (e) { if (TOKEN) $("tab-vandaag").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
+  try {
+    await laden();
+    const m = location.hash.match(/^#klant=(.+)$/);
+    if (m && leads.some(l => l.id === decodeURIComponent(m[1]))) openLead(decodeURIComponent(m[1]));
+  } catch (e) { if (TOKEN) $("tab-vandaag").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
 }
 
 $("inlogform").addEventListener("submit", (e) => {
@@ -911,6 +939,8 @@ $("inlogform").addEventListener("submit", (e) => {
 $("uitloggen").onclick = () => uitloggen();
 $("verversen").onclick = () => laden().catch(e => alert(e.message));
 document.querySelectorAll("nav [data-tab]").forEach(b => b.addEventListener("click", () => {
+  $("paneel").classList.add("verborgen");
+  if (location.hash.startsWith("#klant=")) history.pushState({}, "", location.pathname);
   document.querySelectorAll("nav [data-tab]").forEach(x => x.classList.toggle("actief", x === b));
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("verborgen", s.id !== "tab-" + b.dataset.tab));
 }));
