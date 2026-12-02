@@ -395,7 +395,7 @@
       return `
         <div class="kaart cadeau">
           <h3>🎁 Gratis voor jou: je persoonlijke llms.txt</h3>
-          <p>Met dit bestand vertel je AI-assistenten in gewone taal wie je bent en wat je doet. Wat we op je website vonden, hebben we al ingevuld. Vul de plekken met <strong>[VUL IN]</strong> aan en zet het bestand op je website, of stuur het naar je webbouwer.</p>
+          <p>Met dit bestand vertel je AI-assistenten in gewone taal wie je bent en wat je doet. Wat we op je website vonden, hebben we al ingevuld. ${d.cadeau.inhoud.includes("[VUL IN") ? "Vul de plekken met <strong>[VUL IN]</strong> aan en zet" : "Controleer het even en zet"} het bestand op je website, of stuur het naar je webbouwer.</p>
           <details><summary>Bekijk je llms.txt</summary><pre>${esc(d.cadeau.inhoud)}</pre></details>
           <p style="margin-top:12px">
             <button type="button" id="cadeauDownload">Download llms.txt</button>

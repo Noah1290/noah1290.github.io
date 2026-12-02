@@ -354,20 +354,24 @@ function mails(l) {
   const bedrijf = r.naam || l.bedrijf || "je bedrijf";
   const site = r.website || l.website || "";
   const o = offerte(l);
-  const punten = (r.punten || []).map(p => `- ${p.tip || p.naam}`).join("\n");
   const offerteRegels = o.regels.map(x => `- ${x.naam}: ${euro(x.prijs)}`).join("\n") +
     (o.korting ? `\n- Pakketkorting (${inst.korting}%): -${euro(o.korting)}` : "") + `\n\nTotaal: ${euro(o.prijs)} excl. btw, eenmalig.`;
   const lever = eerstMogelijkeOplevering(geschatteMinuten(l));
   const ondertekening = "\n\nGroet,\nNoah Bruinsma";
+  // Eerste zin van de AI-check ("Claude noemt je bij 0 van de 3 vragen."), als die er is.
+  const aiZin = ((l.ai || "").match(/^[^.]*\d+ van de \d+[^.]*\./) || [""])[0].replace(/vragen\.$/, "klantvragen die ik stelde.");
   return {
     rapport: {
       onderwerp: `Je AI-Spiegel rapport voor ${bedrijf}`,
-      tekst: `Hoi ${voornaam},\n\nBedankt voor je aanvraag! Hierbij je volledige AI-Spiegel rapport voor ${site}.\n\n` +
-        `Je score: ${r.score ?? "?"} van de 100. Dit zijn de punten die het AI-assistenten zoals ChatGPT moeilijker maken om je bedrijf te begrijpen:\n\n${punten || "- (geen grote verbeterpunten gevonden)"}\n\n` +
-        (o.regels.length ? `Wil je dat ik dit voor je oplos? Dan kost dat:\n\n${offerteRegels}\n\n` +
-          (lever ? `Geef je deze week akkoord, dan is het uiterlijk ${DAGEN_LANG[lever.getDay()]} ${lever.getDate()}-${lever.getMonth() + 1} klaar. ` : `Na je akkoord is het binnen ${inst.termijn_uitvoering} werkdagen klaar. `) +
-          `Na 30 dagen doe ik gratis een herscan, zodat je ziet wat er veranderd is.\n\n` : "") +
-        `Heb je vragen? Je kunt gewoon op deze mail reageren.` + ondertekening,
+      tekst: `Hoi ${voornaam},\n\nBedankt voor je aanvraag! Ik heb ${site.replace(/^https?:\/\/(www\.)?|\/$/g, "")} helemaal doorgelicht.\n\n` +
+        `Je score: ${r.score ?? "?"} van de 100.` + (aiZin ? ` ${aiZin}` : "") + `\n\n` +
+        (o.regels.length
+          ? `De belangrijkste verbeterpunten:\n${o.regels.slice().sort((x, y) => y.prijs - x.prijs).slice(0, 3).map(x => `- ${x.naam}`).join("\n")}` +
+            ((r.punten || []).length > 3 ? `\n(in totaal ${(r.punten || []).length} punten)` : "") + `\n\n` +
+            `Ik regel het allemaal voor ${euro(o.prijs)} excl. btw, eenmalig${o.korting ? " (inclusief pakketkorting)" : ""}. ` +
+            (lever ? `Akkoord deze week? Dan is het uiterlijk ${DAGEN_LANG[lever.getDay()]} ${lever.getDate()}-${lever.getMonth() + 1} klaar. ` : `Na je akkoord is het binnen ${inst.termijn_uitvoering} werkdagen klaar. `) +
+            `Na 30 dagen krijg je een gratis herscan.\n\nZal ik beginnen? Reageer gewoon op deze mail.`
+          : `Er zijn geen grote verbeterpunten gevonden. Mooi! Heb je vragen, reageer gerust op deze mail.`) + ondertekening,
     },
     opvolgen: {
       onderwerp: `Even checken: je AI-Spiegel rapport`,
