@@ -1,0 +1,24 @@
+# Noah Bruinsma
+
+> Noah Bruinsma bouwt overzichtelijke dashboards voor kleine bedrijven die nu werken met Excel, WhatsApp en papieren planningen.
+
+Noah Bruinsma is een softwarebedrijf, voor mkb-bedrijven met 1 tot 25 medewerkers.
+
+## Diensten
+
+- Dashboard op maat
+- AI-Spiegel: gratis AI-scan van je website
+- Overzetten van Excel-lijsten
+- Uitleg en training voor het team
+- Verbeteringen aan de website voor AI-assistenten
+
+## Contact
+
+- Website: https://noah1290.github.io/
+- Contact: https://noah1290.github.io/#contact
+
+## Belangrijke pagina's
+
+- [Homepage](https://noah1290.github.io/): wie we zijn en wat we doen
+- [Gratis AI-scan](https://noah1290.github.io/scan.html): controleer of AI je website kan lezen
+- [Contact](https://noah1290.github.io/#contact): contactgegevens
