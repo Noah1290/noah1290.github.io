@@ -685,6 +685,9 @@ window.openLead = function (id) {
     <h2>Verbeterpakket <span class="klein">(bouw-agent)</span></h2>
     <div id="pakketvak"><p class="klein">Pakket laden…</p></div>
 
+    <h2>Controle-agent <span class="klein">(keurt de oplevering)</span></h2>
+    <div id="controlevak"><p class="klein">Laden…</p></div>
+
     <h2>Mails van je secretaresse</h2>
     <div class="tabjes">${Object.keys(m).map(k => `<button class="licht klein" data-mail="${k}">${{ rapport: "Rapport + offerte", opvolgen: "Opvolgen", oplevering: "Oplevering", herscan: "Herscan" }[k]}</button>`).join("")}</div>
     <div id="mailvak"></div>
@@ -700,6 +703,7 @@ window.openLead = function (id) {
         <button type="button" class="licht" id="verwijderLead">Verwijderen</button></div>
     </form>`;
   laadPakket(id);
+  laadControle(id);
   const toonMail = (k) => {
     const x = m[k];
     $("mailvak").innerHTML = `<p class="klein">Onderwerp: <strong>${esc(x.onderwerp)}</strong></p><pre>${esc(x.tekst)}</pre>
@@ -781,6 +785,51 @@ window.downloadPakket = function () {
   a.href = URL.createObjectURL(new Blob([tekst], { type: "text/plain" }));
   a.download = `verbeterpakket-${new URL(p.website).hostname}.txt`; a.click();
 };
+
+// =====================================================================
+// CONTROLE-AGENT
+// =====================================================================
+const OORDEEL = { GOEDGEKEURD: ["🟢 Goedgekeurd", "groen"], AFGEKEURD: ["🔴 Afgekeurd", "rood"], MENS_NODIG: ["🟡 Jij moet kijken", "oranje"] };
+const UITSLAG_ICOON = { VOLDAAN: "✅", NIET_VOLDAAN: "❌", ONZEKER: "⚠️", NVT: "–" };
+
+async function laadControle(id) {
+  try { const d = await api("controle?id=" + encodeURIComponent(id)); toonControle(id, d.controles || []); }
+  catch (e) { if ($("controlevak")) $("controlevak").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
+}
+
+window.startControle = async function (id) {
+  const knop = $("controleknop"); if (knop) { knop.disabled = true; knop.textContent = "Controle-agent is bezig: herscan en keuring (±1 minuut)…"; }
+  try { await api("controle", { id }); await laadControle(id); }
+  catch (e) { $("controlevak").insertAdjacentHTML("afterbegin", `<div class="melding rood">${esc(e.message)}</div>`); if (knop) { knop.disabled = false; knop.textContent = "Opnieuw controleren"; } }
+};
+
+function toonControle(id, lijst) {
+  if (!$("controlevak")) return;
+  const knop = (tekst) => `<button id="controleknop" onclick="startControle('${id}')">${tekst}</button>`;
+  if (!lijst.length) {
+    $("controlevak").innerHTML = `<p class="klein">Heb je het verbeterpakket op de site gezet? Dan doet de controle-agent een herscan, meet alles na en keurt of het naar de klant kan. Pas daarna stuur je de opleveringsmail.</p>${knop("Controleer oplevering")}`;
+    return;
+  }
+  const c = lijst[0];
+  const [label, kleur] = OORDEEL[c.oordeel] || [c.oordeel, "blauw"];
+  const lijstje = (items) => items.map(x => `<li>${esc(typeof x === "string" ? x : JSON.stringify(x))}</li>`).join("");
+  $("controlevak").innerHTML = `
+    <div class="melding ${kleur}"><strong style="font-size:1.05rem">${label}</strong><br>${esc(c.samenvatting)}
+      <div class="klein" style="margin-top:6px">Gekeurd ${esc(c.gecontroleerd_op)} · score ${c.eerste_score ?? "?"} → ${c.herscan ? c.herscan.score : "?"} · pakket van ${esc(c.pakket_van || "?")}${lijst.length > 1 ? ` · ${lijst.length - 1} eerdere keuring(en)` : ""}</div></div>
+    ${c.oordeel === "GOEDGEKEURD" ? `<div class="melding groen">Zet de status op <strong>Opgeleverd</strong> en stuur de opleveringsmail.</div>` : ""}
+    ${c.wat_noah_moet_doen.length ? `<h3 style="margin:10px 0 4px">Wat jij nu moet doen</h3><ol style="margin-left:20px">${lijstje(c.wat_noah_moet_doen)}</ol>` : ""}
+    ${c.zelf_nakijken.length ? `<h3 style="margin:10px 0 4px">Zelf nakijken</h3><ul style="margin-left:20px">${lijstje(c.zelf_nakijken)}</ul>` : ""}
+    <details style="margin-top:10px"><summary><strong>Checklist (${c.checklist.length} punten)</strong></summary>
+      <table>${c.checklist.map(x => `<tr><td>${UITSLAG_ICOON[x.uitslag] || "?"}</td><td>${esc(x.punt)}${x.bron === "METING" ? ' <span class="label" style="background:#eef2ff;color:var(--blauw)">meting</span>' : ""}<div class="klein">${esc(x.bewijs)}</div></td></tr>`).join("")}</table>
+    </details>
+    ${c.per_onderdeel && c.per_onderdeel.length ? `<details><summary><strong>Per onderdeel van het pakket</strong></summary>
+      <table>${c.per_onderdeel.map(x => `<tr><td>${UITSLAG_ICOON[x.uitslag] || "?"}</td><td>${esc(x.onderdeel)}<div class="klein">${esc(x.bewijs)}</div></td></tr>`).join("")}</table></details>` : ""}
+    ${c.per_eis && c.per_eis.length ? `<details><summary><strong>Per eis (oordeel van de AI)</strong></summary>
+      <table>${c.per_eis.map(x => `<tr><td>${UITSLAG_ICOON[x.uitslag] || "?"}</td><td>${esc(x.eis)}<div class="klein">${esc(x.bewijs)}${x.verwacht ? ` · verwacht: ${esc(x.verwacht)}` : ""}</div></td></tr>`).join("")}</table></details>` : ""}
+    ${c.afgedwongen && c.afgedwongen.length ? `<details><summary><strong>Door de regels aangescherpt (${c.afgedwongen.length})</strong></summary><ul style="margin-left:20px" class="klein">${lijstje(c.afgedwongen)}</ul></details>` : ""}
+    ${c.nieuwe_checklistpunten && c.nieuwe_checklistpunten.length ? `<div class="melding blauw" style="margin-top:10px"><strong>Voorstel voor de checklist</strong><ul style="margin-left:20px">${c.nieuwe_checklistpunten.map(n => `<li>${esc(n.punt)} <span class="klein">(${esc(n.kopje)}: ${esc(n.waarom)})</span></li>`).join("")}</ul></div>` : ""}
+    <div class="rij" style="margin-top:10px">${knop("Opnieuw controleren")}</div>`;
+}
 
 /** Bij een nieuwe status meteen de datum vastleggen, zodat de planning weet vanaf wanneer. */
 function stempelDatum(l, status, wijzig) {
