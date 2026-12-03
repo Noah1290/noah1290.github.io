@@ -251,7 +251,7 @@
         <div class="kaart score-blok">
           <div class="score" style="background:${kleur(d.score)}">${d.score}<small>van 100</small></div>
           <div class="score-tekst"><h2>${esc(titel)}</h2><p>${esc(uitleg)}</p>
-            <p class="klein">${esc(d.website)} · gescand op ${esc(d.gecontroleerd_op)}</p></div>
+            <p class="klein">${esc(d.website)} · ${d.paginas_gelezen > 1 ? `${d.paginas_gelezen} pagina's gelezen · ` : ""}gescand op ${esc(d.gecontroleerd_op)}</p></div>
         </div>
         ${aiCheckHtml(d)}
         <div class="kaart"><div class="themas">${themas}</div>${teaser}</div>
