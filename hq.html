@@ -353,6 +353,33 @@ function eerstMogelijkeOplevering(minuten) {
 // =====================================================================
 // MAILS (de secretaresse schrijft ze voor je)
 // =====================================================================
+/** Eén of twee zinnen over Google voor de rapportmail. Alleen wat zeker is (geen gok op naam). */
+function googleMailZin(g) {
+  if (!g || g.status !== "ok") return "";
+  const ster = (p) => p.sterren == null ? "nog geen sterren" : `${String(p.sterren).replace(".", ",")}★`;
+  const top = (g.concurrenten || [])[0];
+  if (!g.eigen) return top
+    ? `Op Google vond ik geen bedrijfsprofiel van je. Wie zoekt op '${g.zoekvraag}', ziet onder andere ${top.naam} (${ster(top)}, ${top.reviews} reviews). Dat profiel is een van de bronnen die AI-assistenten gebruiken.`
+    : `Op Google vond ik geen bedrijfsprofiel van je. Dat profiel is een van de bronnen die AI-assistenten gebruiken.`;
+  if (g.zekerheid !== "zeker") return "";
+  let zin = "";
+  if (g.zoekvraag && top) zin = g.positie
+    ? `Op Google sta je op plek ${g.positie} als iemand zoekt op '${g.zoekvraag}' (${ster(g.eigen)}, ${g.eigen.reviews} reviews)` + (g.positie > 1 ? `. Nummer 1 is ${top.naam} (${ster(top)}, ${top.reviews} reviews).` : ".")
+    : `Wie op Google zoekt op '${g.zoekvraag}', ziet jou niet bij de eerste ${g.aantal_in_lijst}. Nummer 1 is ${top.naam} (${ster(top)}, ${top.reviews} reviews).`;
+  const fout = (g.bevindingen || []).find(b => b.soort === "slecht");
+  const mailVersie = [
+    [/^Telefoonnummer verschilt/, "Op Google staat een ander telefoonnummer dan op je website. Dan weet AI niet zeker welk nummer klopt."],
+    [/^Adres verschilt/, "Op Google staat een ander adres dan op je website. Dan weet AI niet zeker waar je zit."],
+    [/linkt niet naar je website/, "Je Google-profiel linkt niet naar je website."],
+    [/linkt naar een ander adres/, "Je Google-profiel linkt naar een ander webadres dan je website."],
+    [/tijdelijk gesloten/, "Je Google-profiel staat op 'tijdelijk gesloten'."],
+    [/permanent gesloten/, "Je Google-profiel staat op 'permanent gesloten'."],
+  ];
+  const m = fout && mailVersie.find(([re]) => re.test(fout.tekst));
+  if (m) zin += (zin ? " " : "") + "Wat me ook opviel: " + m[1].charAt(0).toLowerCase() + m[1].slice(1);
+  return zin;
+}
+
 function mails(l) {
   const r = l.rapport || {};
   const voornaam = (l.naam || "").split(" ")[0] || "daar";
@@ -365,11 +392,12 @@ function mails(l) {
   const ondertekening = "\n\nGroet,\nNoah Bruinsma";
   // Eerste zin van de AI-check ("Claude noemt je bij 0 van de 3 vragen."), als die er is.
   const aiZin = ((l.ai || "").match(/^[^.]*\d+ van de \d+[^.]*\./) || [""])[0].replace(/vragen\.$/, "klantvragen die ik stelde.");
+  const gZin = googleMailZin(l.google);
   return {
     rapport: {
       onderwerp: `Je AI-Spiegel rapport voor ${bedrijf}`,
       tekst: `Hoi ${voornaam},\n\nBedankt voor je aanvraag! Ik heb ${site.replace(/^https?:\/\/(www\.)?|\/$/g, "")} helemaal doorgelicht.\n\n` +
-        `Je score: ${r.score ?? "?"} van de 100.` + (aiZin ? ` ${aiZin}` : "") + `\n\n` +
+        `Je score: ${r.score ?? "?"} van de 100.` + (aiZin ? ` ${aiZin}` : "") + `\n\n` + (gZin ? gZin + `\n\n` : "") +
         (o.regels.length
           ? `De belangrijkste verbeterpunten:\n${o.regels.slice().sort((x, y) => y.prijs - x.prijs).slice(0, 3).map(x => `- ${x.naam}`).join("\n")}` +
             ((r.punten || []).length > 3 ? `\n(in totaal ${(r.punten || []).length} punten)` : "") + `\n\n` +
@@ -402,6 +430,26 @@ function mails(l) {
 // =====================================================================
 function statusLabel(s) { const [t, k] = STATUS[s] || [s, "var(--grijs)"]; return `<span class="label" style="background:${k}22;color:${k}">${t}</span>`; }
 
+let kosten = null;
+function kostenHtml() {
+  if (!kosten || !kosten.scans) return "";
+  const balk = (x, naam) => {
+    const pct = x.max ? Math.min(100, Math.round(x.aantal / x.max * 100)) : 0;
+    const kleur = pct >= 90 ? "var(--rood)" : pct >= 60 ? "var(--oranje)" : "var(--groen, #16a34a)";
+    return `<div style="margin:6px 0"><div class="klein">${naam}: <strong>${x.aantal}</strong> van ${x.max}</div>
+      <div style="height:6px;background:#e5e7eb;border-radius:3px"><div style="height:6px;width:${pct}%;background:${kleur};border-radius:3px"></div></div></div>`;
+  };
+  return `<h2>Scan-kosten vandaag</h2>
+    <div class="kaart">
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><strong>± €${kosten.geschat_euro.toLocaleString("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+        <span class="klein">per bezoeker max ${kosten.per_bezoeker.scans} scans en ${kosten.per_bezoeker.ai_checks} AI-checks</span></div>
+      ${balk(kosten.scans, "Verse scans")}
+      ${balk(kosten.scans_met_claude, "Scans met Claude (daarna zuinige stand)")}
+      ${balk(kosten.ai_vragen, "Live AI-vragen")}
+      ${kosten.google ? balk(kosten.google, "Google-opzoekingen") : ""}
+      <div class="klein" style="margin-top:6px">${esc(kosten.uitleg)}</div>
+    </div>`;
+}
 function toonVandaag() {
   const nu = new Date();
   const vandaag = planning.dagen.find(d => dagSleutel(d.dag) === dagSleutel(nu));
@@ -450,7 +498,8 @@ function toonVandaag() {
       <div class="kaart tegel"><div class="getal">${euro(bevestigd)}</div><div class="lbl">Bevestigd, nog op te leveren</div></div>
     </div>
     <h2>Vandaag doen</h2>
-    <div class="kaart">${takenHtml}</div>`;
+    <div class="kaart">${takenHtml}</div>
+    ${kostenHtml()}`;
 }
 
 function toonPlanning() {
@@ -661,6 +710,31 @@ function toonInstellingen() {
 // =====================================================================
 // PANEEL: één aanvraag met rapport, mails, notities
 // =====================================================================
+function googleHtml(l) {
+  const g = l.google;
+  const knop = (t) => `<button class="licht klein" onclick="haalGoogle('${l.id}')">${t}</button>`;
+  if (!g) return `<p class="klein">Nog niet opgehaald.</p>${knop("Google-profiel ophalen")}`;
+  if (g.status !== "ok") return `<div class="melding oranje">${esc({ niet_ingesteld: "Google is nog niet gekoppeld", limiet: "Daglimiet bereikt", fout: "Ophalen mislukt", geen_site: "Geen website om te zoeken" }[g.status] || g.status)}${g.uitleg ? ": " + esc(g.uitleg) : ""}.</div>${knop("Opnieuw proberen")}`;
+  const ster = (p) => p.sterren == null ? "–" : String(p.sterren).replace(".", ",") + "★";
+  const kleur = { slecht: "rood", matig: "oranje", info: "blauw" };
+  const rij = (p, jij) => `<tr${jij ? ' style="background:#eef6ff"' : ""}><td>${jij ? "<strong>Jij</strong>: " : ""}${p.kaart ? `<a href="${esc(p.kaart)}" target="_blank">${esc(p.naam)}</a>` : esc(p.naam)}</td><td>${ster(p)}</td><td>${p.reviews}</td><td>${p.tijden ? "✓" : "✗"}</td><td>${p.website ? "✓" : "✗"}</td></tr>`;
+  return `
+    ${g.vergelijking ? `<p>${esc(g.vergelijking)}</p>` : ""}
+    <table><tr><th>Bedrijf</th><th>Sterren</th><th>Reviews</th><th>Tijden</th><th>Website</th></tr>
+      ${g.eigen ? rij(g.eigen, true) : `<tr><td colspan="5"><strong>Jij</strong>: geen profiel gevonden</td></tr>`}
+      ${(g.concurrenten || []).map(p => rij(p, false)).join("")}</table>
+    ${(g.bevindingen || []).map(b => `<div class="melding ${kleur[b.soort] || "blauw"}" style="margin-top:6px">${esc(b.tekst)}</div>`).join("") || '<p class="klein">Geen verschillen gevonden. 👍</p>'}
+    <p class="klein" style="margin-top:6px">Opgehaald ${mooiDatum(g.opgehaald_op)}${g.zoekvraag ? ` · zoekvraag '${esc(g.zoekvraag)}'` : ""} · ${knop("Opnieuw ophalen")}</p>`;
+}
+window.haalGoogle = async function (id) {
+  $("googlevak").innerHTML = '<p class="klein">Google wordt bevraagd…</p>';
+  try {
+    const d = await api("google", { id, vers: true });
+    const l = leads.find(x => x.id === id); if (l) l.google = d.google;
+    $("googlevak").innerHTML = googleHtml(l);
+  } catch (e) { $("googlevak").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
+};
+
 window.openLead = function (id) {
   const l = leads.find(x => x.id === id);
   if (!l) return;
@@ -681,6 +755,9 @@ window.openLead = function (id) {
       <span class="klein">Score ${r.score ?? l.score ?? "–"} · ${esc(r.branche || "?")}${r.plaats ? " in " + esc(r.plaats) : ""}${r.markt ? " · " + esc(r.markt) : ""}</span></div>
     ${taak ? `<div class="melding ${taak.status === "telaat" ? "rood" : taak.status === "krap" ? "oranje" : "groen"}">Volgende stap: <strong>${esc(taak.titel)}</strong> (${uren(taak.minuten)}), vóór ${mooiDatum(taak.deadline)}${taak.eind ? `, gepland klaar ${mooiDatum(taak.eind)}` : ""}.</div>` : ""}
     ${l.ai ? `<div class="melding blauw">AI-check: ${esc(l.ai)}</div>` : ""}
+
+    <h2>Google-profiel <span class="klein">(Maps en concurrenten)</span></h2>
+    <div id="googlevak">${googleHtml(l)}</div>
 
     <h2>Verbeterpunten (${(r.punten || []).length})</h2>
     ${(r.punten || []).map(p => `<div style="margin-bottom:6px"><strong>${esc(p.naam)}</strong> <span class="klein">${p.punten}/${p.maximum} · ±${inst.minuten[p.naam] ?? 30} min</span></div>`).join("") || '<p class="klein">Geen rapport bewaard.</p>'}
@@ -902,7 +979,8 @@ function alles() {
 }
 
 async function laden() {
-  const [a, b, c] = await Promise.all([api("leads"), api("afspraken"), api("instellingen")]);
+  const [a, b, c, k] = await Promise.all([api("leads"), api("afspraken"), api("instellingen"), api("kosten").catch(() => null)]);
+  kosten = k;
   leads = a.leads || [];
   afspraken = b.afspraken || [];
   // Opgeslagen instellingen over de standaard heen leggen (zo komen nieuwe velden er vanzelf bij).
