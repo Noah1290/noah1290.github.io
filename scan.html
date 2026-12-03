@@ -312,7 +312,7 @@
         const vragen = [...form.querySelectorAll(".ai_vraag")].map((v, i) => aan[i].checked ? v.value.trim() : "").filter(Boolean);
         if (!vragen.length) { vak2.innerHTML = `<div class="melding fout" style="margin-top:14px">Vul minstens één vraag in.</div>`; return; }
         knop.disabled = true;
-        vak2.innerHTML = `<div class="laden" style="margin-top:14px"><div class="draai"></div>De AI's zoeken het nu voor je uit (${vragen.length} ${vragen.length === 1 ? "vraag" : "vragen"})…</div>`;
+        vak2.innerHTML = `<div class="laden" style="margin-top:14px"><div class="draai"></div>De AI's zoeken het nu voor je uit (${vragen.length} ${vragen.length === 1 ? "vraag" : "vragen"}, elke vraag een paar keer). Dit duurt meestal een halve tot een hele minuut…</div>`;
         try {
           const r = await fetch(WORKER_URL + "/ai-check", {
             method: "POST",
@@ -323,7 +323,9 @@
           if (!r.ok) throw new Error(a.fout || "De AI-check lukte niet.");
           vak2.innerHTML = aiUitslagHtml(a);
           laatsteAiDetail = a.vragen.map(q => ({ vraag: q.vraag, per: q.per }));
-          laatsteAi = a.totaal.filter(t => t.gecontroleerd).map(t => `${t.naam}: genoemd bij ${t.genoemd} van ${t.gecontroleerd}`).join("; ");
+          laatsteAi = a.totaal.filter(t => t.gecontroleerd).map(t => t.antwoorden
+            ? `${t.naam} noemt je in ${t.antwoorden_genoemd} van de ${t.antwoorden} antwoorden (${t.gecontroleerd} ${t.gecontroleerd === 1 ? "vraag" : "vragen"}, elk ${a.herhalingen || 1} keer gesteld).`
+            : `${t.naam}: genoemd bij ${t.genoemd} van ${t.gecontroleerd}`).join(" ");
         } catch (err) {
           vak2.innerHTML = `<div class="melding fout" style="margin-top:14px">${esc(err.message)}</div>`;
         } finally {
@@ -342,12 +344,18 @@
       const nietAan = new Set(a.vragen[0].per.filter(x => x.reden === "Nog niet aangesloten.").map(x => x.naam));
       const blokken = a.vragen.map(q => {
         const kaarten = q.per.filter(x => !nietAan.has(x.naam)).map(x => {
-          const [icoon, tekst, kleur] = UITSLAG[x.status] || UITSLAG.onbekend;
+          const [icoon, tekst0, kleur] = UITSLAG[x.status] || UITSLAG.onbekend;
+          // Met herhalingen: "Genoemd in 2 van 3 antwoorden" in plaats van een losse ja/nee.
+          const tekst = x.van > 1 ? (x.status === "genoemd" ? `Genoemd in ${x.keer} van de ${x.van} antwoorden` : `In geen van de ${x.van} antwoorden genoemd`) : tekst0;
           const lijst = (x.bedrijven || []).length
-            ? `<ol>${x.bedrijven.map(b => `<li class="${b.jij ? "jij" : ""}">${esc(b.naam)}${b.jij ? " (jij)" : ""}</li>`).join("")}</ol>`
+            ? `<div class="klein" style="margin-top:6px">${x.van > 1 ? "Meest genoemd:" : "Genoemd:"}</div><ol>${x.bedrijven.slice(0, 5).map(b => `<li class="${b.jij ? "jij" : ""}">${esc(b.naam)}${b.jij ? " (jij)" : ""}${x.van > 1 ? ` <span class="klein">${b.keer}×</span>` : ""}</li>`).join("")}</ol>`
             : `<div class="klein">${esc(x.reden || "Geen bedrijven genoemd.")}</div>`;
+          const antw = (x.antwoorden || []).length
+            ? `<details style="margin-top:8px"><summary class="klein">Lees wat ${esc(x.naam)} antwoordde</summary>${x.antwoorden.map((a, i) =>
+                `<div class="klein" style="margin-top:8px;white-space:pre-wrap;border-left:3px solid ${a.genoemd ? "var(--accent)" : "#ddd"};padding-left:8px"><strong>Antwoord ${i + 1}${a.genoemd ? " ✅" : ""}</strong>\n${esc(a.tekst)}</div>`).join("")}</details>`
+            : "";
           return `<div class="ai-kaart"><div class="kop">${esc(x.naam)}</div>
-            <div class="uitslag" style="color:${kleur}">${icoon} ${tekst}</div>${lijst}</div>`;
+            <div class="uitslag" style="color:${kleur}">${icoon} ${tekst}</div>${lijst}${antw}</div>`;
         }).join("");
         return `<div class="ai-vraagblok"><div class="ai-vraag">“${esc(q.vraag)}”</div><div class="ai-raster" style="grid-template-columns:repeat(${Math.max(1, 3 - nietAan.size)},1fr)">${kaarten}</div></div>`;
       }).join("");
@@ -357,17 +365,19 @@
       const concurrenten = [...new Set(a.vragen.flatMap(q => q.per.flatMap(x => (x.bedrijven || []).filter(b => !b.jij).map(b => b.naam))))].slice(0, 5);
       let samenvatting = "";
       if (t.length) {
-        const regels = t.map(x => `${esc(x.naam)} noemt je bij <strong>${x.genoemd} van de ${x.gecontroleerd}</strong> ${x.gecontroleerd === 1 ? "vraag" : "vragen"}`).join(" · ");
-        const nul = t.every(x => x.genoemd === 0), alles = t.every(x => x.genoemd === x.gecontroleerd);
+        const regels = t.map(x => x.antwoorden
+          ? `${esc(x.naam)} noemt je in <strong>${x.antwoorden_genoemd} van de ${x.antwoorden}</strong> antwoorden`
+          : `${esc(x.naam)} noemt je bij <strong>${x.genoemd} van de ${x.gecontroleerd}</strong> ${x.gecontroleerd === 1 ? "vraag" : "vragen"}`).join(" · ");
+        const nul = t.every(x => x.genoemd === 0), alles = t.every(x => x.antwoorden ? x.antwoorden_genoemd === x.antwoorden : x.genoemd === x.gecontroleerd);
         const soort = nul ? "fout" : alles ? "goed" : "info";
         const slot = nul
           ? (concurrenten.length ? ` Wel genoemd: ${concurrenten.map(esc).join(", ")}. Klanten die het aan AI vragen, krijgen hen te zien en niet jou.` : "")
           : alles ? " Mooi! Met de verbeterpunten hieronder houd je die plek vast."
-          : " Bij de andere vragen gaat de klant naar een ander.";
+          : " In de andere antwoorden gaat de klant naar een ander.";
         samenvatting = `<div class="ai-samenvatting melding ${soort}">${regels}.${slot}</div>`;
       }
       return `${blokken}${samenvatting}
-        <p class="klein">AI-antwoorden verschillen per keer en per persoon. Dit is een momentopname van ${esc(a.gecontroleerd_op)}, met zoeken op internet aan, zoals in de echte apps.${nietAan.size ? ` Nog niet in deze check: ${[...nietAan].map(esc).join(" en ")}.` : ""}</p>`;
+        <p class="klein">AI-antwoorden verschillen per keer en per persoon${(a.herhalingen || 1) > 1 ? `. Daarom stelden we elke vraag ${a.herhalingen} keer` : ""}. Dit is een momentopname van ${esc(a.gecontroleerd_op)}, met zoeken op internet aan, zoals in de echte apps.${nietAan.size ? ` Nog niet in deze check: ${[...nietAan].map(esc).join(" en ")}.` : ""}</p>`;
     }
 
     // Waarom dit loont: eerlijk, zonder garanties die niemand kan geven.

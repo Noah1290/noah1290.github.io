@@ -391,7 +391,7 @@ function mails(l) {
   const lever = eerstMogelijkeOplevering(geschatteMinuten(l));
   const ondertekening = "\n\nGroet,\nNoah Bruinsma";
   // Eerste zin van de AI-check ("Claude noemt je bij 0 van de 3 vragen."), als die er is.
-  const aiZin = ((l.ai || "").match(/^[^.]*\d+ van de \d+[^.]*\./) || [""])[0].replace(/vragen\.$/, "klantvragen die ik stelde.");
+  const aiZin = ((l.ai || "").match(/^[^.]*\d+ van de \d+[^.]*\./) || [""])[0].replace(/vragen\.$/, "klantvragen die ik stelde.").replace(/\((\d+) vragen?, elk/, "($1 klantvragen, elk");
   const gZin = googleMailZin(l.google);
   return {
     rapport: {
