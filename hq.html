@@ -644,10 +644,12 @@ const SITES = [
 const KOPPELINGEN = [
   ["Secret", "ADMIN_TOKEN", "Wachtwoord voor dit dashboard.", "verplicht"],
   ["Secret", "ANTHROPIC_API_KEY", "Claude: scan-analyse, AI-check, pakket en controle.", "verplicht"],
+  ["Secret", "OPENAI_API_KEY", "ChatGPT in de AI-check (naast Claude).", "nog te doen"],
   ["Secret", "GOOGLE_PLACES_API_KEY", "Google-profiel en concurrenten bij aanvragen.", "nog te doen"],
   ["Binding", "LEADS (KV)", "Opslag van alles.", "verplicht"],
   ["Binding", "BROWSER (Browser Run)", "JavaScript-sites lezen en screenshots voor de controle-agent.", "browser"],
   ["Variabele", "CLAUDE_CONTROLE_MODEL", "Model voor de controle-agent (nu claude-sonnet-5-5).", "optioneel"],
+  ["Variabele", "OPENAI_MODEL", "Model voor ChatGPT in de AI-check. Standaard gpt-5.4-mini.", "optioneel"],
   ["Variabele", "AI_HERHALINGEN", "Hoe vaak elke AI-vraag gesteld wordt. Standaard 3.", "optioneel"],
   ["Variabele", "MAX_SCANS_PER_BEZOEKER", "Standaard 10 per dag.", "optioneel"],
   ["Variabele", "MAX_AI_CHECKS_PER_BEZOEKER", "Standaard 3 per dag.", "optioneel"],
