@@ -50,6 +50,9 @@
     .melding.groen { background: var(--accent-licht); color: var(--accent); }
     .melding.blauw { background: var(--blauw-licht); color: var(--blauw); }
     .label { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 0.75rem; font-weight: 700; }
+    .label.groen { background: var(--accent-licht); color: var(--accent); }
+    .label.oranje { background: #fff4e0; color: #b45309; }
+    .label.grijs { background: #eef0f3; color: #6b7280; }
     .verborgen { display: none !important; }
 
     /* Secretaresse */
@@ -611,48 +614,83 @@ function toonAfspraken() {
 
 const SITES = [
   { groep: "Voor klanten", items: [
-    { naam: "Gratis AI-scan", url: SITE_URL + "/scan.html", wat: "De scanpagina die je deelt met ondernemers.", check: SITE_URL + "/scan.html" },
-    { naam: "Je website", url: SITE_URL + "/", wat: "Je homepage met je diensten." },
-    { naam: "Privacyverklaring", url: SITE_URL + "/privacy.html", wat: "Verplicht omdat je e-mailadressen verzamelt." },
+    { naam: "Gratis AI-scan", url: SITE_URL + "/scan.html", wat: "De scanpagina die je deelt met ondernemers. Met live AI-check (elke vraag 3 keer).", check: SITE_URL + "/scan.html" },
+    { naam: "Je website", url: SITE_URL + "/", wat: "Je homepage met je diensten en veelgestelde vragen.", check: SITE_URL + "/" },
+    { naam: "Privacyverklaring", url: SITE_URL + "/privacy.html", wat: "Verplicht omdat je e-mailadressen verzamelt.", check: SITE_URL + "/privacy.html" },
+    { naam: "llms.txt", url: SITE_URL + "/llms.txt", wat: "Jouw 'visitekaartje voor AI' in gewone tekst.", check: SITE_URL + "/llms.txt" },
   ] },
   { groep: "Achterkant van de scan", items: [
     { naam: "Scan-backend (worker)", url: WORKER_URL + "/", wat: "Moet 'AI-Spiegel scan draait' zeggen.", check: WORKER_URL + "/" },
-    { naam: "Cloudflare", url: "https://dash.cloudflare.com", wat: "Code plakken, sleutels en instellingen (Workers & Pages → ai-spiegel)." },
-    { naam: "Aanvragenoverzicht (oud)", url: () => WORKER_URL + "/leads?token=" + encodeURIComponent(TOKEN), wat: "Het simpele overzicht, met volledige rapporten." },
+    { naam: "Cloudflare: je worker", url: "https://dash.cloudflare.com/?to=/:account/workers/services/view/ai-spiegel/production", wat: "Edit code → plakken → Deploy. Bij Settings: variabelen, geheimen en koppelingen." },
+    { naam: "Cloudflare: Browser Run", url: "https://dash.cloudflare.com", wat: "Links in het menu: Compute → Browser Run. Gebruik van de browser (screenshots en JavaScript-sites). Gratis: 10 minuten per dag." },
+    { naam: "Cloudflare: KV-opslag", url: "https://dash.cloudflare.com/?to=/:account/workers/kv/namespaces", wat: "Waar aanvragen, pakketten, controles en screenshots bewaard worden (ai-spiegel-leads)." },
+    { naam: "Aanvragenoverzicht (oud)", url: () => WORKER_URL + "/leads?token=" + encodeURIComponent(TOKEN), wat: "Het simpele overzicht, met links naar de volledige rapporten." },
   ] },
   { groep: "Code en website", items: [
-    { naam: "GitHub: je website", url: "https://github.com/Noah1290/noah1290.github.io", wat: "De bestanden van je site." },
-    { naam: "GitHub: bouwstatus", url: "https://github.com/Noah1290/noah1290.github.io/actions", wat: "Staat je laatste push al live? Hier zie je het." },
+    { naam: "GitHub: je website", url: "https://github.com/Noah1290/noah1290.github.io", wat: "De bestanden van je site en dit dashboard." },
+    { naam: "GitHub: bouwstatus", url: "https://github.com/Noah1290/noah1290.github.io/actions", wat: "Staat je laatste push al live? Groen vinkje = ja (duurt 1 à 2 minuten)." },
+    { naam: "GitHub Pages-instellingen", url: "https://github.com/Noah1290/noah1290.github.io/settings/pages", wat: "Hier kun je later je eigen domeinnaam koppelen." },
   ] },
   { groep: "AI en data", items: [
-    { naam: "Claude Console", url: "https://platform.claude.com", wat: "Tegoed, kosten (Usage) en API-sleutels voor de AI-check." },
+    { naam: "Claude Console", url: "https://platform.claude.com", wat: "Usage: wat scans en AI-checks echt kosten (vergelijk met de schatting op 'Vandaag'). Billing: tegoed bijvullen en een maandlimiet instellen." },
+    { naam: "Google Cloud: Places API", url: "https://console.cloud.google.com/apis/library/places.googleapis.com", wat: "Nog te koppelen (met je zakelijke rekening): Google-profiel en concurrenten." },
     { naam: "TinyFish", url: "https://agent.tinyfish.ai/api-keys", wat: "Zoekt eigenaren voor Sellbird." },
     { naam: "Reoon", url: "https://reoon.com", wat: "Controleert e-mailadressen voor Sellbird." },
     { naam: "Sellbird-dashboard", url: "http://127.0.0.1:5555/", wat: "Alleen op je eigen Mac, als `sellbird dashboard` draait." },
   ] },
 ];
 
+/** Wat er in Cloudflare bij je worker ingesteld moet zijn. Standaardwaarden gelden als je niets invult. */
+const KOPPELINGEN = [
+  ["Secret", "ADMIN_TOKEN", "Wachtwoord voor dit dashboard.", "verplicht"],
+  ["Secret", "ANTHROPIC_API_KEY", "Claude: scan-analyse, AI-check, pakket en controle.", "verplicht"],
+  ["Secret", "GOOGLE_PLACES_API_KEY", "Google-profiel en concurrenten bij aanvragen.", "nog te doen"],
+  ["Binding", "LEADS (KV)", "Opslag van alles.", "verplicht"],
+  ["Binding", "BROWSER (Browser Run)", "JavaScript-sites lezen en screenshots voor de controle-agent.", "browser"],
+  ["Variabele", "CLAUDE_CONTROLE_MODEL", "Model voor de controle-agent (nu claude-sonnet-5-5).", "optioneel"],
+  ["Variabele", "AI_HERHALINGEN", "Hoe vaak elke AI-vraag gesteld wordt. Standaard 3.", "optioneel"],
+  ["Variabele", "MAX_SCANS_PER_BEZOEKER", "Standaard 10 per dag.", "optioneel"],
+  ["Variabele", "MAX_AI_CHECKS_PER_BEZOEKER", "Standaard 3 per dag.", "optioneel"],
+  ["Variabele", "MAX_CLAUDE_SCANS_PER_DAG", "Daarna zuinige scan zonder Claude. Standaard 80.", "optioneel"],
+  ["Variabele", "MAX_SCANS_PER_DAG", "Daarna geen nieuwe scans. Standaard 300.", "optioneel"],
+  ["Variabele", "MAX_AI_CHECKS_PER_DAG", "Live AI-antwoorden per dag. Standaard 150.", "optioneel"],
+  ["Variabele", "MAX_GOOGLE_PER_DAG", "Google-opzoekingen per dag. Standaard 50.", "optioneel"],
+  ["Variabele", "MAX_BROWSER_PER_DAG", "Browser-opnames per dag. Standaard 60.", "optioneel"],
+];
+
 function toonSites() {
   $("tab-sites").innerHTML = `
     <h1>Sites &amp; tools</h1>
     <p class="sub">Alles waar je mee werkt op één plek. Een groen bolletje betekent dat het online is.</p>
-    <div class="raster">${SITES.map(g => `<div class="kaart"><h2 style="margin-top:0">${g.groep}</h2>
-      ${g.items.map((s, i) => `<div class="site" style="margin-bottom:12px"><div class="stip" id="stip-${g.groep.length}-${i}"></div>
+    <div class="raster">${SITES.map((g, gi) => `<div class="kaart"><h2 style="margin-top:0">${g.groep}</h2>
+      ${g.items.map((s, i) => `<div class="site" style="margin-bottom:12px"><div class="stip" id="stip-${gi}-${i}"></div>
         <div><a href="${esc(typeof s.url === "function" ? s.url() : s.url)}" target="_blank" rel="noopener"><strong>${esc(s.naam)}</strong></a>
         <div class="klein">${esc(s.wat)}</div></div></div>`).join("")}</div>`).join("")}</div>
     <div class="kaart">
       <h2 style="margin-top:0">Snel live zetten</h2>
       <p class="klein">Website aangepast in <code>noah-website</code>? Plak dit in je terminal:</p>
-      <code class="cmd">cp ~/Documents/projecten/noah-website/{index.html,scan.html,privacy.html,hq.html} ~/Documents/projecten/noah1290.github.io/ && cd ~/Documents/projecten/noah1290.github.io && git add -A && git commit -m "Update" && git push</code>
+      <code class="cmd">cp ~/Documents/projecten/noah-website/{index.html,scan.html,privacy.html,hq.html,llms.txt} ~/Documents/projecten/noah1290.github.io/ && cd ~/Documents/projecten/noah1290.github.io && git add -A && git commit -m "Update" && git push</code>
       <button class="licht klein" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent)">Kopieer</button>
       <p class="klein" style="margin-top:10px">Scan-backend aangepast? Open de code in VS Code en plak hem in Cloudflare (Edit code → Deploy):</p>
       <code class="cmd">code ~/Documents/projecten/noah-website/ai-spiegel-worker/worker.js</code>
       <button class="licht klein" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent)">Kopieer</button>
+      <p class="klein" style="margin-top:10px">Welke versie staat er op je Mac? (vergelijk met wat in Cloudflare staat)</p>
+      <code class="cmd">grep -n 'const VERSIE' ~/Documents/projecten/noah-website/ai-spiegel-worker/worker.js</code>
+      <button class="licht klein" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent)">Kopieer</button>
+    </div>
+    <div class="kaart">
+      <h2 style="margin-top:0">Instellingen van je worker in Cloudflare</h2>
+      <p class="klein">Te vinden bij je worker → Settings → <em>Variables and secrets</em> en <em>Bindings</em>. Sleutels altijd als type <strong>Secret</strong>, nooit in de code.</p>
+      <table>${KOPPELINGEN.map(([soort, naam, wat, status]) => {
+        const label = status === "browser" ? (kosten && kosten.browser ? (kosten.browser.gekoppeld ? ["gekoppeld", "groen"] : ["niet gekoppeld", "oranje"]) : ["?", "grijs"])
+          : { verplicht: ["verplicht", "groen"], "nog te doen": ["nog te doen", "oranje"], optioneel: ["optioneel", "grijs"] }[status];
+        return `<tr><td class="klein">${soort}</td><td><code>${esc(naam)}</code><div class="klein">${esc(wat)}</div></td><td><span class="label ${label[1]}">${label[0]}</span></td></tr>`;
+      }).join("")}</table>
     </div>`;
   // Even kijken of de belangrijkste dingen online zijn.
-  SITES.forEach(g => g.items.forEach(async (s, i) => {
+  SITES.forEach((g, gi) => g.items.forEach(async (s, i) => {
     if (!s.check) return;
-    const stip = document.getElementById(`stip-${g.groep.length}-${i}`);
+    const stip = document.getElementById(`stip-${gi}-${i}`);
     try { const r = await fetch(s.check, { cache: "no-store" }); stip.className = "stip " + (r.ok ? "aan" : "uit"); }
     catch { stip.className = "stip uit"; }
   }));
