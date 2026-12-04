@@ -447,6 +447,7 @@ function kostenHtml() {
       ${balk(kosten.scans_met_claude, "Scans met Claude (daarna zuinige stand)")}
       ${balk(kosten.ai_vragen, "Live AI-vragen")}
       ${kosten.google ? balk(kosten.google, "Google-opzoekingen") : ""}
+      ${kosten.browser ? (kosten.browser.gekoppeld ? balk(kosten.browser, "Browser-opnames (JavaScript-sites en screenshots)") : '<div class="klein" style="margin:6px 0">Browser nog niet gekoppeld in Cloudflare (binding BROWSER): geen screenshots en JavaScript-sites blijven "onbekend".</div>') : ""}
       <div class="klein" style="margin-top:6px">${esc(kosten.uitleg)}</div>
     </div>`;
 }
@@ -890,6 +891,16 @@ window.startControle = async function (id) {
   catch (e) { $("controlevak").insertAdjacentHTML("afterbegin", `<div class="melding rood">${esc(e.message)}</div>`); if (knop) { knop.disabled = false; knop.textContent = "Opnieuw controleren"; } }
 };
 
+/** Screenshots ophalen met het token (een gewone <img src> kan geen token meesturen). */
+async function laadBeelden(id) {
+  for (const img of document.querySelectorAll("#controlevak img[data-beeld]")) {
+    try {
+      const r = await fetch(`${WORKER_URL}/api/beeld?id=${encodeURIComponent(id)}&naam=${img.dataset.beeld}`, { headers: { Authorization: "Bearer " + TOKEN } });
+      if (!r.ok) continue;
+      img.src = URL.createObjectURL(await r.blob()); img.style.display = "inline-block";
+    } catch { /* geen beeld */ }
+  }
+}
 function toonControle(id, lijst) {
   if (!$("controlevak")) return;
   const knop = (tekst) => `<button id="controleknop" onclick="startControle('${id}')">${tekst}</button>`;
@@ -906,6 +917,11 @@ function toonControle(id, lijst) {
     ${c.oordeel === "GOEDGEKEURD" ? `<div class="melding groen">Zet de status op <strong>Opgeleverd</strong> en stuur de opleveringsmail.</div>` : ""}
     ${c.wat_noah_moet_doen.length ? `<h3 style="margin:10px 0 4px">Wat jij nu moet doen</h3><ol style="margin-left:20px">${lijstje(c.wat_noah_moet_doen)}</ol>` : ""}
     ${c.zelf_nakijken.length ? `<h3 style="margin:10px 0 4px">Zelf nakijken</h3><ul style="margin-left:20px">${lijstje(c.zelf_nakijken)}</ul>` : ""}
+    ${c.beelden ? `<h3 style="margin:10px 0 4px">Screenshots</h3>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        ${["voor", "na"].map(soort => `<div><div class="klein"><strong>${soort === "voor" ? "Voor" : "Na"}</strong>${soort === "voor" && !c.beelden.voor ? " (geen voor-beeld: pakket gemaakt vóór deze versie)" : ""}</div>
+          ${["desktop", "mobiel"].map(k => `<img data-beeld="${soort}-${k}" alt="${soort} ${k}" style="max-width:${k === "desktop" ? "100%" : "45%"};border:1px solid #ddd;border-radius:6px;margin-top:4px;display:none;cursor:zoom-in" onclick="window.open(this.src)">`).join(" ")}</div>`).join("")}
+      </div>` : ""}
     <details style="margin-top:10px"><summary><strong>Checklist (${c.checklist.length} punten)</strong></summary>
       <table>${c.checklist.map(x => `<tr><td>${UITSLAG_ICOON[x.uitslag] || "?"}</td><td>${esc(x.punt)}${x.bron === "METING" ? ' <span class="label" style="background:#eef2ff;color:var(--blauw)">meting</span>' : ""}<div class="klein">${esc(x.bewijs)}</div></td></tr>`).join("")}</table>
     </details>
@@ -916,6 +932,7 @@ function toonControle(id, lijst) {
     ${c.afgedwongen && c.afgedwongen.length ? `<details><summary><strong>Door de regels aangescherpt (${c.afgedwongen.length})</strong></summary><ul style="margin-left:20px" class="klein">${lijstje(c.afgedwongen)}</ul></details>` : ""}
     ${c.nieuwe_checklistpunten && c.nieuwe_checklistpunten.length ? `<div class="melding blauw" style="margin-top:10px"><strong>Voorstel voor de checklist</strong><ul style="margin-left:20px">${c.nieuwe_checklistpunten.map(n => `<li>${esc(n.punt)} <span class="klein">(${esc(n.kopje)}: ${esc(n.waarom)})</span></li>`).join("")}</ul></div>` : ""}
     <div class="rij" style="margin-top:10px">${knop("Opnieuw controleren")}</div>`;
+  if (c.beelden) laadBeelden(id);
 }
 
 /** Klantpagina sluiten: terug naar de lijst. Werkt ook met de terugknop van de browser en met Esc. */
