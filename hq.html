@@ -678,6 +678,14 @@ function toonSites() {
       <code class="cmd">grep -n 'const VERSIE' ~/Documents/projecten/noah-website/ai-spiegel-worker/worker.js</code>
       <button class="licht klein" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent)">Kopieer</button>
     </div>
+    <div class="kaart" id="testronde">
+      <h2 style="margin-top:0">Testronde: de scan nakijken op echte sites</h2>
+      <p class="klein">Plak hieronder websites (één per regel). Elke site wordt vers en volledig gescand, met bij elk punt het bewijs. Daarna download je het resultaat en stuur je het bestand naar Claude om na te kijken. Kost per site ongeveer 0,4 cent.</p>
+      <textarea id="testsites" rows="6" style="width:100%;font-family:monospace" placeholder="debroersschoonmaak.nl&#10;kapsalonmegastar.nl"></textarea>
+      <div class="rij" style="margin-top:8px"><button id="testknop" onclick="startTestronde()">Start testronde</button>
+        <button class="licht" id="testdownload" onclick="downloadTestronde()" style="display:none">Download resultaat (.json)</button></div>
+      <div id="testuitslag" style="margin-top:10px"></div>
+    </div>
     <div class="kaart">
       <h2 style="margin-top:0">Instellingen van je worker in Cloudflare</h2>
       <p class="klein">Te vinden bij je worker → Settings → <em>Variables and secrets</em> en <em>Bindings</em>. Sleutels altijd als type <strong>Secret</strong>, nooit in de code.</p>
@@ -695,6 +703,33 @@ function toonSites() {
     catch { stip.className = "stip uit"; }
   }));
 }
+
+let testResultaten = [];
+window.startTestronde = async function () {
+  const sites = [...new Set($("testsites").value.split(/\s+/).map(x => x.trim()).filter(Boolean))].slice(0, 25);
+  if (!sites.length) return;
+  $("testknop").disabled = true; testResultaten = [];
+  const rij = (r) => {
+    const nee = (r.checks || []).filter(c => c.status === "nee").length, onb = (r.checks || []).filter(c => c.status === "onbekend").length;
+    return `<tr><td>${esc(r.website || "")}</td><td>${r.fout ? `<span style="color:var(--rood)">${esc(r.fout)}</span>` : r.geen_eigen_site ? "geen eigen site" : `<strong>${r.score}</strong>`}</td>
+      <td class="klein">${(r.paginas || []).length || "–"} pag.${r.javascript_site ? (r.javascript_site.browser_gebruikt ? " · JS (browser)" : " · JS?") : ""}</td>
+      <td class="klein">${esc(r.branche || "?")} · ${esc(r.plaats || "?")}</td><td class="klein">${nee} mist · ${onb} onbekend</td><td class="klein">${r.duur_ms ? Math.round(r.duur_ms / 1000) + "s" : ""}</td></tr>`;
+  };
+  const teken = () => { $("testuitslag").innerHTML = `<table><tr><th>Site</th><th>Score</th><th>Gelezen</th><th>Branche · plaats</th><th>Punten</th><th>Tijd</th></tr>${testResultaten.map(rij).join("")}</table>`; };
+  for (const [i, site] of sites.entries()) {
+    $("testknop").textContent = `Bezig: ${i + 1} van ${sites.length}…`;
+    try { testResultaten.push(await api("testscan", { website: site })); }
+    catch (e) { testResultaten.push({ website: site, fout: e.message }); }
+    teken();
+  }
+  $("testknop").disabled = false; $("testknop").textContent = "Start testronde";
+  $("testdownload").style.display = "inline-block";
+};
+window.downloadTestronde = function () {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ gemaakt: new Date().toISOString(), resultaten: testResultaten }, null, 1)], { type: "application/json" }));
+  a.download = `testronde-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+};
 
 function toonInstellingen() {
   $("tab-instellingen").innerHTML = `
@@ -879,7 +914,15 @@ function toonPakket(id, p) {
   const s = p.samenvatting || {};
   window._pakket = p;
   $("pakketvak").innerHTML = `
-    <div class="melding blauw">Gemaakt ${esc(p.gemaakt_op)} · website op ${esc(p.cms)} · <strong>${s.klaar || 0} klaar</strong>, ${s.controleren || 0} even controleren, ${s.handmatig || 0} handwerk</div>
+    <div class="melding blauw">Gemaakt ${esc(p.gemaakt_op)} · website op ${esc(p.cms)} · <strong>${s.klaar || 0} klaar</strong>, ${s.controleren || 0} even controleren, ${s.handmatig || 0} handwerk
+      ${p.bronnen ? `<div class="klein" style="margin-top:4px">Gelezen: ${p.bronnen.length} pagina's${p.javascript_site ? " (via een echte browser: JavaScript-site)" : ""}</div>` : ""}</div>
+    ${p.doelvragen && p.doelvragen.length ? `<div class="kaart" style="margin:10px 0;border-left:4px solid var(--accent)">
+      <strong>Gericht op deze klantvragen</strong>
+      <div class="klein">Hier verliest de klant nu van anderen. De tekstblokken en veelgestelde vragen hieronder zijn hierop geschreven.</div>
+      <table style="margin-top:6px">${p.doelvragen.map(d => `<tr><td>“${esc(d.vraag)}”
+        <div class="klein">${d.gemeten ? `Genoemd in ${d.keer} van ${d.van} AI-antwoorden` : "Nog niet gemeten (doe de AI-check voor een scherper pakket)"}${d.concurrenten && d.concurrenten.length ? ` · AI noemde wel: ${d.concurrenten.map(esc).join(", ")}` : ""}</div></td>
+        <td class="klein">${d.onderdeel ? (p.onderdelen.find(o => o.id === d.onderdeel) || {}).status === "handmatig" ? "eerst info van de klant" : "tekstblok klaar" : ""}</td></tr>`).join("")}</table>
+    </div>` : ""}
     ${p.onderdelen.map((o, i) => {
       const [t, k] = PSTATUS[o.status] || [o.status, "var(--grijs)"];
       return `<div class="onderdeel">
@@ -887,7 +930,8 @@ function toonPakket(id, p) {
         ${o.lost_op && o.lost_op.length ? `<div class="klein">Lost op: ${o.lost_op.map(esc).join(" · ")}</div>` : ""}
         ${o.uitleg ? `<p style="margin-top:6px">${esc(o.uitleg)}</p>` : ""}
         ${o.waar ? `<div class="klein" style="margin-top:4px">Waar: ${esc(o.waar)}</div>` : ""}
-        ${o.nieuw ? `<div class="klein" style="margin-top:6px">Nu: ${esc(o.oud || "(leeg)")}</div><pre>${esc(o.nieuw)}</pre>` : ""}
+        ${o.nieuw && o.oud !== undefined ? `<div class="klein" style="margin-top:6px">Nu: ${esc(o.oud || "(leeg)")}</div><pre>${esc(o.nieuw)}</pre>` : ""}
+        ${o.vragen_aan_klant && o.vragen_aan_klant.length ? `<div class="melding oranje" style="margin-top:6px"><strong>Vraag de klant:</strong><ol style="margin:4px 0 0 20px">${o.vragen_aan_klant.map(v => `<li>${esc(v)}</li>`).join("")}</ol></div>` : ""}
         ${o.code ? `<pre class="code">${esc(o.code)}</pre>` : ""}
         ${o.code || o.nieuw ? `<button class="licht klein" onclick="kopieerOnderdeel(${i}, this)">Kopieer</button>` : ""}
         ${o.controle && o.controle.length ? `<ul>${o.controle.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
@@ -906,7 +950,7 @@ window.downloadPakket = function () {
   const p = window._pakket;
   const tekst = [`VERBETERPAKKET ${p.website} (${p.gemaakt_op})`, ""].concat(p.onderdelen.map(o =>
     [`=== ${o.titel} [${o.status}] ===`, o.waar ? `Waar: ${o.waar}` : "", o.uitleg || "", o.nieuw ? `Nieuw: ${o.nieuw}` : "", o.code || "",
-     ...(o.controle || []).map(c => `- ${c}`), ""].filter(Boolean).join("\n"))).join("\n");
+     ...(o.vragen_aan_klant || []).map(v => `? Vraag de klant: ${v}`), ...(o.controle || []).map(c => `- ${c}`), ""].filter(Boolean).join("\n"))).join("\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([tekst], { type: "text/plain" }));
   a.download = `verbeterpakket-${new URL(p.website).hostname}.txt`; a.click();
@@ -960,6 +1004,9 @@ function toonControle(id, lijst) {
         ${["voor", "na"].map(soort => `<div><div class="klein"><strong>${soort === "voor" ? "Voor" : "Na"}</strong>${soort === "voor" && !c.beelden.voor ? " (geen voor-beeld: pakket gemaakt vóór deze versie)" : ""}</div>
           ${["desktop", "mobiel"].map(k => `<img data-beeld="${soort}-${k}" alt="${soort} ${k}" style="max-width:${k === "desktop" ? "100%" : "45%"};border:1px solid #ddd;border-radius:6px;margin-top:4px;display:none;cursor:zoom-in" onclick="window.open(this.src)">`).join(" ")}</div>`).join("")}
       </div>` : ""}
+    ${c.beelden && c.beelden.blokken && c.beelden.blokken.length ? `<h3 style="margin:10px 0 4px">Geplaatste blokken (na)</h3>
+      ${c.beelden.blokken.map(b => `<div style="margin-bottom:8px"><div class="klein"><strong>${esc(b.onderdeel)}</strong>${b.fout ? ` · <span style="color:var(--rood)">${esc(b.fout)}</span>` : ""}</div>
+        ${b.naam ? `<img data-beeld="${esc(b.naam)}" alt="${esc(b.onderdeel)}" style="max-width:100%;border:1px solid #ddd;border-radius:6px;margin-top:4px;display:none;cursor:zoom-in" onclick="window.open(this.src)">` : ""}</div>`).join("")}` : ""}
     <details style="margin-top:10px"><summary><strong>Checklist (${c.checklist.length} punten)</strong></summary>
       <table>${c.checklist.map(x => `<tr><td>${UITSLAG_ICOON[x.uitslag] || "?"}</td><td>${esc(x.punt)}${x.bron === "METING" ? ' <span class="label" style="background:#eef2ff;color:var(--blauw)">meting</span>' : ""}<div class="klein">${esc(x.bewijs)}</div></td></tr>`).join("")}</table>
     </details>
