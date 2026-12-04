@@ -103,6 +103,7 @@
     .ai-kaart { border: 1px solid var(--rand); border-radius: 10px; padding: 14px; background: var(--achtergrond); }
     .ai-kaart .kop { font-weight: 700; color: var(--donker); margin-bottom: 4px; }
     .ai-kaart .uitslag { font-weight: 600; margin-bottom: 8px; }
+    .ai-kaart .plek { margin: -4px 0 8px; font-size: 15px; color: var(--accent); }
     .ai-kaart ol { margin-left: 18px; font-size: 0.9rem; }
     .ai-kaart li.jij { font-weight: 700; color: var(--accent); }
     .ai-samenvatting { margin-top: 16px; padding: 14px 16px; border-radius: 10px; }
@@ -347,15 +348,23 @@
           const [icoon, tekst0, kleur] = UITSLAG[x.status] || UITSLAG.onbekend;
           // Met herhalingen: "Genoemd in 2 van 3 antwoorden" in plaats van een losse ja/nee.
           const tekst = x.van > 1 ? (x.status === "genoemd" ? `Genoemd in ${x.keer} van de ${x.van} antwoorden` : `In geen van de ${x.van} antwoorden genoemd`) : tekst0;
+          // Op welke plek? "Op plek 1" of "op plek 1 en 4" (per antwoord waarin je genoemd wordt).
+          const pl = (x.plekken || []).filter(Boolean);
+          const plekRegel = x.status === "genoemd" && pl.length
+            ? `<div class="plek">Jouw plek: ${pl.length === 1 ? `<strong>#${pl[0]}</strong>` : pl.map(p => `<strong>#${p}</strong>`).join(", ")}${pl.length < (x.keer || 0) ? " (en een keer alleen in de tekst)" : ""}</div>`
+            : "";
+          const top = (x.bedrijven || []).slice(0, 5);
+          const jijLos = (x.bedrijven || []).slice(5).find(b => b.jij);
+
           const lijst = (x.bedrijven || []).length
-            ? `<div class="klein" style="margin-top:6px">${x.van > 1 ? "Meest genoemd:" : "Genoemd:"}</div><ol>${x.bedrijven.slice(0, 5).map(b => `<li class="${b.jij ? "jij" : ""}">${esc(b.naam)}${b.jij ? " (jij)" : ""}${x.van > 1 ? ` <span class="klein">${b.keer}×</span>` : ""}</li>`).join("")}</ol>`
+            ? `<div class="klein" style="margin-top:6px">${x.van > 1 ? "Meest genoemd:" : "Genoemd:"}</div><ol>${top.map(b => `<li class="${b.jij ? "jij" : ""}">${esc(b.naam)}${b.jij ? " (jij)" : ""}${x.van > 1 ? ` <span class="klein">${b.keer}×</span>` : ""}</li>`).join("")}</ol>${jijLos ? `<div class="klein jij">… en jij: ${esc(jijLos.naam)} ${jijLos.keer}×</div>` : ""}`
             : `<div class="klein">${esc(x.reden || "Geen bedrijven genoemd.")}</div>`;
           const antw = (x.antwoorden || []).length
             ? `<details style="margin-top:8px"><summary class="klein">Lees wat ${esc(x.naam)} antwoordde</summary>${x.antwoorden.map((a, i) =>
-                `<div class="klein" style="margin-top:8px;white-space:pre-wrap;border-left:3px solid ${a.genoemd ? "var(--accent)" : "#ddd"};padding-left:8px"><strong>Antwoord ${i + 1}${a.genoemd ? " ✅" : ""}</strong>\n${esc(a.tekst)}</div>`).join("")}</details>`
+                `<div class="klein" style="margin-top:8px;white-space:pre-wrap;border-left:3px solid ${a.genoemd ? "var(--accent)" : "#ddd"};padding-left:8px"><strong>Antwoord ${i + 1}${a.genoemd ? (a.plek ? ` ✅ jij op plek ${a.plek}${a.van_bedrijven ? ` van ${a.van_bedrijven}` : ""}` : " ✅") : ""}</strong>\n${esc(a.tekst)}</div>`).join("")}</details>`
             : "";
           return `<div class="ai-kaart"><div class="kop">${esc(x.naam)}</div>
-            <div class="uitslag" style="color:${kleur}">${icoon} ${tekst}</div>${lijst}${antw}</div>`;
+            <div class="uitslag" style="color:${kleur}">${icoon} ${tekst}</div>${plekRegel}${lijst}${antw}</div>`;
         }).join("");
         return `<div class="ai-vraagblok"><div class="ai-vraag">“${esc(q.vraag)}”</div><div class="ai-raster" style="grid-template-columns:repeat(${Math.max(1, 3 - nietAan.size)},1fr)">${kaarten}</div></div>`;
       }).join("");
