@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Gratis AI-Spiegel scan | Kan AI jouw website lezen? | Noah Bruinsma</title>
   <meta name="description" content="Gratis scan in 15 seconden: hoe goed kunnen ChatGPT, Google Gemini en andere AI-assistenten jouw bedrijfswebsite lezen? 20 controles, direct resultaat, met uitleg.">
+  <!-- Cloudflare Turnstile: controleert of de bezoeker een mens is (meestal onzichtbaar). -->
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 
   <style>
     /* Zelfde kleuren als index.html, zodat alles bij elkaar past */
@@ -150,6 +152,8 @@
       <form class="scanform" id="scanform">
         <input type="text" id="website" placeholder="jouwbedrijf.nl" autocomplete="url" inputmode="url" required>
         <button type="submit" id="scanknop">Scan mijn website</button>
+        <!-- Alleen zichtbaar als Cloudflare twijfelt; anders merkt de bezoeker er niets van. -->
+        <div class="cf-turnstile" data-sitekey="0x4AAAAAAGimCcSrobtvT-MN" data-appearance="interaction-only" data-language="nl" style="flex-basis:100%"></div>
       </form>
       <p class="klein">We bekijken alleen je openbare homepage, net zoals een zoekmachine dat doet.</p>
     </div>
@@ -197,6 +201,27 @@
     }
     const ICOON = { ja: "✅", nee: "❌", onbekend: "⚪" };
 
+    // "Ben je een mens?": de eerste keer sturen we het Turnstile-bewijs mee. De worker geeft dan een pas
+    // die een uur geldt voor scan, AI-check en aanvraag, zodat de bezoeker niet steeds opnieuw gecontroleerd wordt.
+    let mensPas = "";
+    async function naarWorker(pad, body) {
+      const koppen = { "Content-Type": "application/json" };
+      let metBewijs = false;
+      if (mensPas) koppen["X-Mens-Pas"] = mensPas;
+      else if (window.turnstile) {
+        const bewijs = turnstile.getResponse();
+        if (bewijs) { koppen["X-Mens-Token"] = bewijs; metBewijs = true; }
+      }
+      const r = await fetch(WORKER_URL + pad, { method: "POST", headers: koppen, body: JSON.stringify(body) });
+      const pas = r.headers.get("X-Mens-Pas");
+      if (pas) mensPas = pas;
+      const data = await r.json();
+      // Een bewijs werkt maar één keer: daarna een nieuw laten maken. Pas verlopen of afgewezen: opnieuw beginnen.
+      if (data.mens_nodig) mensPas = "";
+      if ((metBewijs || data.mens_nodig) && window.turnstile) turnstile.reset();
+      return { r, data };
+    }
+
     document.getElementById("scanform").addEventListener("submit", async (e) => {
       e.preventDefault();
       const website = document.getElementById("website").value.trim();
@@ -205,12 +230,7 @@
       knop.disabled = true;
       vak.innerHTML = `<div class="kaart laden"><div class="draai"></div>Bezig met scannen van ${esc(website)}… dit duurt meestal 5 tot 15 seconden.</div>`;
       try {
-        const r = await fetch(WORKER_URL + "/scan", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ website }),
-        });
-        const data = await r.json();
+        const { r, data } = await naarWorker("/scan", { website });
         if (!r.ok) throw new Error(data.fout || "De scan lukte niet.");
         laatsteScan = data;
         toonResultaat(data);
@@ -315,12 +335,7 @@
         knop.disabled = true;
         vak2.innerHTML = `<div class="laden" style="margin-top:14px"><div class="draai"></div>De AI's zoeken het nu voor je uit (${vragen.length} ${vragen.length === 1 ? "vraag" : "vragen"}, elke vraag een paar keer). Dit duurt meestal een halve tot een hele minuut…</div>`;
         try {
-          const r = await fetch(WORKER_URL + "/ai-check", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ naam: document.getElementById("ai_naam").value, website: d.website, plaats: d.plaats || "", vragen }),
-          });
-          const a = await r.json();
+          const { r, data: a } = await naarWorker("/ai-check", { naam: document.getElementById("ai_naam").value, website: d.website, plaats: d.plaats || "", vragen });
           if (!r.ok) throw new Error(a.fout || "De AI-check lukte niet.");
           vak2.innerHTML = aiUitslagHtml(a);
           laatsteAiDetail = a.vragen.map(q => ({ vraag: q.vraag, per: q.per }));
@@ -472,10 +487,7 @@
         const knop = document.getElementById("aanvraagknop");
         knop.disabled = true;
         try {
-          const r = await fetch(WORKER_URL + "/lead", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+          const { r, data } = await naarWorker("/lead", {
               naam: document.getElementById("naam").value,
               email: document.getElementById("email").value,
               website: laatsteScan ? laatsteScan.website : document.getElementById("website").value,
@@ -484,9 +496,7 @@
               ai_detail: laatsteAiDetail,
               toestemming: document.getElementById("toestemming").checked,
               extra_veld: document.getElementById("extra_veld").value,
-            }),
           });
-          const data = await r.json();
           if (!r.ok) throw new Error(data.fout || "Versturen lukte niet.");
           document.getElementById("aanvraag").innerHTML =
             `<div class="melding goed"><strong>Bedankt!</strong> Je ontvangt het volledige rapport binnen twee werkdagen in je mailbox.</div>`;
