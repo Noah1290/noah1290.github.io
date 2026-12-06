@@ -378,7 +378,7 @@
           return `<div class="ai-kaart"><div class="kop">${esc(x.naam)}</div>
             <div class="uitslag" style="color:${kleur}">${icoon} ${tekst}</div>${plekRegel}${lijst}${antw}</div>`;
         }).join("");
-        return `<div class="ai-vraagblok"><div class="ai-vraag">“${esc(q.vraag)}”</div><div class="ai-raster" style="grid-template-columns:repeat(${Math.max(1, 3 - nietAan.size)},1fr)">${kaarten}</div></div>`;
+        return `<div class="ai-vraagblok"><div class="ai-vraag">“${esc(q.vraag)}”</div><div class="ai-raster" style="grid-template-columns:repeat(${Math.max(1, q.per.filter(x => !nietAan.has(x.naam)).length)},1fr)">${kaarten}</div></div>`;
       }).join("");
 
       // Samenvatting: per AI bij hoeveel vragen je genoemd wordt.
