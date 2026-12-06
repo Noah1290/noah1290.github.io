@@ -130,11 +130,12 @@
 <div id="inlogscherm" class="inlog verborgen">
   <div class="kaart">
     <h1>Noah <span style="color:var(--accent)">HQ</span></h1>
-    <p class="sub">Vul je ADMIN_TOKEN in (het wachtwoord uit je Cloudflare-instellingen). Het wordt alleen in deze browser bewaard.</p>
+    <p class="sub">Vul je ADMIN_TOKEN in (het wachtwoord uit je Cloudflare-instellingen). Zonder vinkje onthoudt alleen dit tabblad het; sluit je het, dan log je opnieuw in.</p>
     <form id="inlogform" class="rij">
       <input type="password" id="tokenveld" placeholder="ADMIN_TOKEN" required>
       <button type="submit">Inloggen</button>
     </form>
+    <label class="klein" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="onthoud"> Onthoud mij op deze computer</label>
     <p id="inlogfout" class="melding rood verborgen" style="margin-top:12px"></p>
   </div>
 </div>
@@ -219,7 +220,20 @@ const STATUS = {
 // =====================================================================
 // HULPJES
 // =====================================================================
-let TOKEN = localStorage.getItem("hq_token") || "";
+// Het token staat nooit in een adres. Standaard onthoudt alleen dit tabblad het (sessionStorage);
+// met "Onthoud mij" ook na het sluiten (localStorage).
+const opslag = { lees(k) { try { return sessionStorage.getItem(k) || localStorage.getItem(k) || ""; } catch { return ""; } },
+                 zet(k, v, blijvend) { try { sessionStorage.setItem(k, v); if (blijvend) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch {} },
+                 wis(k) { try { sessionStorage.removeItem(k); localStorage.removeItem(k); } catch {} } };
+let TOKEN = opslag.lees("hq_token");
+/** Alleen http(s)-adressen worden een link; javascript: en dergelijke nooit. */
+function veiligeLink(adres) {
+  const a = String(adres || "").trim();
+  if (!a) return "";
+  if (/^https?:\/\//i.test(a)) return a;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(a)) return "";
+  return "https://" + a;
+}
 let leads = [], afspraken = [], inst = structuredClone(STANDAARD), planning = null;
 
 const $ = (id) => document.getElementById(id);
@@ -624,7 +638,6 @@ const SITES = [
     { naam: "Cloudflare: je worker", url: "https://dash.cloudflare.com/?to=/:account/workers/services/view/ai-spiegel/production", wat: "Edit code → plakken → Deploy. Bij Settings: variabelen, geheimen en koppelingen." },
     { naam: "Cloudflare: Browser Run", url: "https://dash.cloudflare.com", wat: "Links in het menu: Compute → Browser Run. Gebruik van de browser (screenshots en JavaScript-sites). Gratis: 10 minuten per dag." },
     { naam: "Cloudflare: KV-opslag", url: "https://dash.cloudflare.com/?to=/:account/workers/kv/namespaces", wat: "Waar aanvragen, pakketten, controles en screenshots bewaard worden (ai-spiegel-leads)." },
-    { naam: "Aanvragenoverzicht (oud)", url: () => WORKER_URL + "/leads?token=" + encodeURIComponent(TOKEN), wat: "Het simpele overzicht, met links naar de volledige rapporten." },
   ] },
   { groep: "Code en website", items: [
     { naam: "GitHub: je website", url: "https://github.com/Noah1290/noah1290.github.io", wat: "De bestanden van je site en dit dashboard." },
@@ -793,7 +806,7 @@ function googleHtml(l) {
   if (g.status !== "ok") return `<div class="melding oranje">${esc({ niet_ingesteld: "Google is nog niet gekoppeld", limiet: "Daglimiet bereikt", fout: "Ophalen mislukt", geen_site: "Geen website om te zoeken" }[g.status] || g.status)}${g.uitleg ? ": " + esc(g.uitleg) : ""}.</div>${knop("Opnieuw proberen")}`;
   const ster = (p) => p.sterren == null ? "–" : String(p.sterren).replace(".", ",") + "★";
   const kleur = { slecht: "rood", matig: "oranje", info: "blauw" };
-  const rij = (p, jij) => `<tr${jij ? ' style="background:#eef6ff"' : ""}><td>${jij ? "<strong>Jij</strong>: " : ""}${p.kaart ? `<a href="${esc(p.kaart)}" target="_blank">${esc(p.naam)}</a>` : esc(p.naam)}</td><td>${ster(p)}</td><td>${p.reviews}</td><td>${p.tijden ? "✓" : "✗"}</td><td>${p.website ? "✓" : "✗"}</td></tr>`;
+  const rij = (p, jij) => `<tr${jij ? ' style="background:#eef6ff"' : ""}><td>${jij ? "<strong>Jij</strong>: " : ""}${veiligeLink(p.kaart) ? `<a href="${esc(veiligeLink(p.kaart))}" target="_blank" rel="noopener">${esc(p.naam)}</a>` : esc(p.naam)}</td><td>${ster(p)}</td><td>${p.reviews}</td><td>${p.tijden ? "✓" : "✗"}</td><td>${p.website ? "✓" : "✗"}</td></tr>`;
   return `
     ${g.vergelijking ? `<p>${esc(g.vergelijking)}</p>` : ""}
     <table><tr><th>Bedrijf</th><th>Sterren</th><th>Reviews</th><th>Tijden</th><th>Website</th></tr>
@@ -811,6 +824,13 @@ window.haalGoogle = async function (id) {
   } catch (e) { $("googlevak").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
 };
 
+// Volledig rapport met bewijs: opgehaald met het token in de kop (nooit in een adres).
+window.toonRapport = async function (id) {
+  $("rapportvak").innerHTML = '<p class="klein">Rapport laden…</p>';
+  try { $("rapportvak").innerHTML = (await api("rapport?id=" + encodeURIComponent(id))).html; }
+  catch (e) { $("rapportvak").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
+};
+
 window.openLead = function (id) {
   const l = leads.find(x => x.id === id);
   if (!l) return;
@@ -826,7 +846,7 @@ window.openLead = function (id) {
       <span class="naam">${esc(r.naam || l.bedrijf || l.naam)}</span></div>
     <div class="inhoud">
     <h1>${esc(r.naam || l.bedrijf || l.naam)}</h1>
-    <p class="klein">${esc(l.naam)}${l.email ? ` · <a href="mailto:${esc(l.email)}">${esc(l.email)}</a>` : ""}${(r.website || l.website) ? ` · <a href="${esc(r.website || l.website)}" target="_blank">${esc(r.website || l.website)}</a>` : ""}</p>
+    <p class="klein">${esc(l.naam)}${l.email ? ` · <a href="mailto:${esc(l.email)}">${esc(l.email)}</a>` : ""}${(r.website || l.website) ? ` · ${veiligeLink(r.website || l.website) ? `<a href="${esc(veiligeLink(r.website || l.website))}" target="_blank" rel="noopener">${esc(r.website || l.website)}</a>` : esc(r.website || l.website)}` : ""}</p>
     <div class="rij" style="margin:12px 0">${statusLabel(l.status || "nieuw")}
       <span class="klein">Score ${r.score ?? l.score ?? "–"} · ${esc(r.branche || "?")}${r.plaats ? " in " + esc(r.plaats) : ""}${r.markt ? " · " + esc(r.markt) : ""}</span></div>
     ${taak ? `<div class="melding ${taak.status === "telaat" ? "rood" : taak.status === "krap" ? "oranje" : "groen"}">Volgende stap: <strong>${esc(taak.titel)}</strong> (${uren(taak.minuten)}), vóór ${mooiDatum(taak.deadline)}${taak.eind ? `, gepland klaar ${mooiDatum(taak.eind)}` : ""}.</div>` : ""}
@@ -837,7 +857,7 @@ window.openLead = function (id) {
 
     <h2>Verbeterpunten (${(r.punten || []).length})</h2>
     ${(r.punten || []).map(p => `<div style="margin-bottom:6px"><strong>${esc(p.naam)}</strong> <span class="klein">${p.punten}/${p.maximum} · ±${inst.minuten[p.naam] ?? 30} min</span></div>`).join("") || '<p class="klein">Geen rapport bewaard.</p>'}
-    ${l.id && TOKEN ? `<p style="margin-top:8px"><a href="${WORKER_URL}/rapport?id=${encodeURIComponent(l.id)}&token=${encodeURIComponent(TOKEN)}" target="_blank">Volledig rapport met bewijs →</a></p>` : ""}
+    ${l.id ? `<p style="margin-top:8px"><button class="licht klein" onclick="toonRapport('${esc(l.id)}')">Toon volledig rapport met bewijs</button></p><div id="rapportvak"></div>` : ""}
 
     <h2>Offerte</h2>
     ${o.regels.length ? `<table>${o.regels.map(x => `<tr><td>${esc(x.naam)}</td><td>${euro(x.prijs)}</td></tr>`).join("")}
@@ -1096,7 +1116,7 @@ async function laden() {
 }
 
 function uitloggen(melding) {
-  localStorage.removeItem("hq_token"); TOKEN = "";
+  opslag.wis("hq_token"); TOKEN = "";
   $("app").classList.add("verborgen"); $("inlogscherm").classList.remove("verborgen");
   if (melding) { $("inlogfout").textContent = melding; $("inlogfout").classList.remove("verborgen"); }
 }
@@ -1114,7 +1134,7 @@ async function start() {
 $("inlogform").addEventListener("submit", (e) => {
   e.preventDefault();
   TOKEN = $("tokenveld").value.trim();
-  localStorage.setItem("hq_token", TOKEN);
+  opslag.zet("hq_token", TOKEN, $("onthoud").checked);
   $("inlogfout").classList.add("verborgen");
   start();
 });
