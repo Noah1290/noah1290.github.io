@@ -463,6 +463,7 @@ function kostenHtml() {
       ${balk(kosten.scans, "Verse scans")}
       ${balk(kosten.scans_met_claude, "Scans met Claude (daarna zuinige stand)")}
       ${balk(kosten.ai_vragen, "Live AI-vragen")}
+      ${kosten.intake ? balk(kosten.intake, "Intake-vragenlijsten") : ""}
       ${kosten.google ? balk(kosten.google, "Google-opzoekingen") : ""}
       ${kosten.browser ? (kosten.browser.gekoppeld ? balk(kosten.browser, "Browser-opnames (JavaScript-sites en screenshots)") : '<div class="klein" style="margin:6px 0">Browser nog niet gekoppeld in Cloudflare (binding BROWSER): geen screenshots en JavaScript-sites blijven "onbekend".</div>') : ""}
       <div class="klein" style="margin-top:6px">${esc(kosten.uitleg)}</div>
@@ -656,7 +657,7 @@ const SITES = [
 /** Wat er in Cloudflare bij je worker ingesteld moet zijn. Standaardwaarden gelden als je niets invult. */
 const KOPPELINGEN = [
   ["Secret", "ADMIN_TOKEN", "Wachtwoord voor dit dashboard.", "verplicht"],
-  ["Secret", "ANTHROPIC_API_KEY", "Claude: scan-analyse, AI-check, pakket en controle.", "verplicht"],
+  ["Secret", "ANTHROPIC_API_KEY", "Claude: scan-analyse, AI-check, pakket, intake en controle.", "verplicht"],
   ["Secret", "OPENAI_API_KEY", "ChatGPT in de AI-check (naast Claude).", "nog te doen"],
   ["Secret", "GOOGLE_PLACES_API_KEY", "Google-profiel en concurrenten bij aanvragen.", "nog te doen"],
   ["Binding", "LEADS (KV)", "Opslag van alles.", "verplicht"],
@@ -867,6 +868,9 @@ window.openLead = function (id) {
     <h2>Verbeterpakket <span class="klein">(bouw-agent)</span></h2>
     <div id="pakketvak"><p class="klein">Pakket laden…</p></div>
 
+    <h2>Intake <span class="klein">(intake-agent: vragen aan de klant)</span></h2>
+    <div id="intakevak"><p class="klein">Laden…</p></div>
+
     <h2>Controle-agent <span class="klein">(keurt de oplevering)</span></h2>
     <div id="controlevak"><p class="klein">Laden…</p></div>
 
@@ -886,6 +890,7 @@ window.openLead = function (id) {
     </form>
     </div>`;
   laadPakket(id);
+  laadIntake(id);
   laadControle(id);
   const toonMail = (k) => {
     const x = m[k];
@@ -977,6 +982,71 @@ window.downloadPakket = function () {
   a.href = URL.createObjectURL(new Blob([tekst], { type: "text/plain" }));
   a.download = `verbeterpakket-${new URL(p.website).hostname}.txt`; a.click();
 };
+
+// =====================================================================
+// INTAKE-AGENT (vragen aan de klant; Noah keurt goed en verstuurt zelf)
+// =====================================================================
+const ISTATUS = { concept: "Concept: nog niet goedgekeurd", klaar: "Goedgekeurd: link klaar, nog niet verstuurd", verstuurd: "Verstuurd: wacht op antwoord", beantwoord: "Beantwoord" };
+const UITKOMST = { beantwoord: "✅ beantwoord", vervangvraag: "✅ makkelijkere vraag beantwoord", algemener: "↪ blok wordt algemener", weglaten: "✂️ blok vervalt", noah: "🟡 jij beslist" };
+
+async function laadIntake(id) {
+  try { toonIntake(id, await api("intake?id=" + encodeURIComponent(id))); }
+  catch (e) { if ($("intakevak")) $("intakevak").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
+}
+
+window.maakIntake = async function (id) {
+  const toon = ($("intaketoon") || {}).value || "je";
+  const knop = $("intakeknop"); if (knop) { knop.disabled = true; knop.textContent = "Intake-agent is bezig (±15 sec)…"; }
+  try { toonIntake(id, await api("intake", { id, toon })); }
+  catch (e) { $("intakevak").insertAdjacentHTML("afterbegin", `<div class="melding rood">${esc(e.message)}</div>`); if (knop) { knop.disabled = false; knop.textContent = "Opnieuw proberen"; } }
+};
+
+window.intakeActie = async function (id, actie, extra = {}) {
+  try { toonIntake(id, await api("intake", { id, actie, ...extra })); }
+  catch (e) { alert(e.message); }
+};
+
+function toonIntake(id, d) {
+  const vak = $("intakevak"); if (!vak) return;
+  const i = d.intake;
+  const toonKeuze = (huidig) => `<select id="intaketoon" style="width:auto"><option value="je" ${huidig !== "u" ? "selected" : ""}>je</option><option value="u" ${huidig === "u" ? "selected" : ""}>u</option></select>`;
+  if (!i) {
+    vak.innerHTML = `<p class="klein">De intake-agent haalt uit het verbeterpakket wat er op de site ontbreekt en maakt daar een korte vragenlijst van (ronde 1: max. 5 vragen). Jij keurt goed en verstuurt zelf.</p>
+      <div class="rij">Aanspreken met ${toonKeuze("je")} <button id="intakeknop" onclick="maakIntake('${id}')">Maak intake-vragen</button></div>`;
+    return;
+  }
+  const l = leads.find(x => x.id === id) || {};
+  const [ot, ok] = OORDEEL[i.oordeel] || [i.oordeel, "blauw"];
+  const ronde = (r) => `<details ${r.nr === i.actieve_ronde ? "open" : ""}><summary><strong>Ronde ${r.nr}</strong> (${r.vragen.length} vragen)${r.beantwoord_op ? ` · beantwoord ${esc(r.beantwoord_op)}` : r.verstuurd_op ? ` · verstuurd ${esc(r.verstuurd_op)}` : ""}</summary>
+    ${r.vragen.length ? `<ol style="margin:6px 0 0 20px">${r.vragen.map(v => `<li style="margin-bottom:8px"><strong>${esc(v.vraag)}</strong>
+      <div class="klein">${esc(v.waarom || "")}${v.keuzes.length ? ` · keuzes: ${v.keuzes.map(esc).join(" / ")}` : ""}${v.vervang ? ` · bij "weet ik niet": ${esc(v.vervang)}` : ""} · geen antwoord: ${esc(UITKOMST[v.bij_geen_antwoord] || v.bij_geen_antwoord)} · bij: ${esc(v.bron)}</div>
+      ${v.antwoord ? `<div style="margin-top:4px">${v.antwoord.antwoord ? `“${esc(v.antwoord.antwoord)}”` : '<span class="klein">weet ik niet</span>'}${v.antwoord.vervang_antwoord ? ` · makkelijkere vraag: “${esc(v.antwoord.vervang_antwoord)}”` : ""} <span class="label">${esc(UITKOMST[v.antwoord.uitkomst] || v.antwoord.uitkomst)}</span></div>` : ""}</li>`).join("")}</ol>` : '<p class="klein">Geen vragen.</p>'}</details>`;
+  const open = (i.wacht_op_noah || []).map((w, n) => ({ ...w, n })).filter(w => !w.afgehandeld_op);
+  const knoppen = [];
+  if (i.status === "concept") {
+    knoppen.push(i.oordeel === "AFGEKEURD" ? "" : `<button onclick="intakeActie('${id}', 'goedkeuren')">Goedkeuren en link maken</button>`);
+    if (i.actieve_ronde === 1) knoppen.push(`<span class="klein">Aanspreken met ${toonKeuze(i.toon)}</span><button class="licht" id="intakeknop" onclick="if(confirm('Nieuwe vragenlijst maken? De oude (en een eventuele link) vervalt.')) maakIntake('${id}')">Opnieuw maken</button>`);
+  }
+  if (i.status === "klaar") knoppen.push(`<button onclick="intakeActie('${id}', 'verstuurd')">Ik heb de mail verstuurd</button>`);
+  if (i.status === "beantwoord") {
+    knoppen.push(`<button onclick="maakPakket('${id}')">Maak verbeterpakket opnieuw met de antwoorden</button>`);
+    if (i.actieve_ronde === 1 && i.rondes[1].vragen.length) knoppen.push(`<button class="licht" onclick="intakeActie('${id}', 'ronde2')">Ronde 2 klaarzetten (${i.rondes[1].vragen.length} vragen)</button>`);
+  }
+  vak.innerHTML = `
+    <div class="melding ${ok}"><strong>${ot}</strong> · ${esc(ISTATUS[i.status] || i.status)} · aanspreken met <strong>${esc(i.toon)}</strong>
+      <div class="klein" style="margin-top:4px">Probleem: <strong>${esc(i.probleem.grootte)}</strong>${i.probleem.redenen.length ? ` (${i.probleem.redenen.map(esc).join(", ")})` : ""} · gemaakt ${esc(i.gemaakt_op)}${i.bron === "bouw-agent" ? " · vragen van de bouw-agent (AI niet gebruikt)" : ""}</div></div>
+    ${open.length ? `<div class="melding oranje"><strong>Wacht op jou (${open.length})</strong><ul style="margin:4px 0 0 20px">${open.map(w => `<li>${esc(w.soort)}: “${esc(w.vraag)}” <button class="licht klein" onclick="intakeActie('${id}', 'afgehandeld', { nr: ${w.n} })">Afgehandeld</button></li>`).join("")}</ul></div>` : ""}
+    ${i.controle && i.controle.length ? `<details><summary class="klein">Wat de code heeft gecontroleerd (${i.controle.length})</summary><ul>${i.controle.map(c => `<li class="klein">${esc(c)}</li>`).join("")}</ul></details>` : ""}
+    ${i.rondes.map(ronde).join("")}
+    ${d.link && ["klaar", "verstuurd"].includes(i.status) ? `<div class="kaart" style="margin-top:10px">
+      <div class="klein">Concept-mail (jij verstuurt hem zelf). Onderwerp: <strong>${esc(d.mail.onderwerp)}</strong></div>
+      <pre>${esc(d.mail.tekst)}</pre>
+      <div class="rij"><button class="licht klein" id="kopieerIntakeMail">Kopieer mail</button>
+        ${l.email ? `<a class="knop licht klein" href="mailto:${esc(l.email)}?subject=${encodeURIComponent(d.mail.onderwerp)}&body=${encodeURIComponent(d.mail.tekst)}">Open in Mail</a>` : ""}</div></div>` : ""}
+    <div class="rij" style="margin-top:10px">${knoppen.join("")}</div>`;
+  const kk = $("kopieerIntakeMail");
+  if (kk) kk.onclick = () => navigator.clipboard.writeText(d.mail.tekst).then(() => kk.textContent = "Gekopieerd ✓");
+}
 
 // =====================================================================
 // CONTROLE-AGENT

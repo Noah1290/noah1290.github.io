@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Een paar vragen over je bedrijf | AI-Spiegel</title>
+  <!-- Cloudflare Turnstile: controleert of de bezoeker een mens is (meestal onzichtbaar). -->
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+  <style>
+    :root { --donker: #14213d; --accent: #2f9e7a; --accent-licht: #e6f5ef; --tekst: #2b2d33; --grijs: #6b7280;
+            --achtergrond: #fafaf7; --wit: #ffffff; --rand: #e5e7eb; --rood: #c2410c; --rood-licht: #fff1e8; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--tekst); background: var(--achtergrond); line-height: 1.6; }
+    .container { max-width: 680px; margin: 0 auto; padding: 0 20px; }
+    nav { background: var(--wit); border-bottom: 1px solid var(--rand); }
+    nav .container { display: flex; align-items: center; height: 60px; }
+    .logo { font-weight: 700; color: var(--donker); text-decoration: none; }
+    .logo span { color: var(--accent); }
+    header { padding: 40px 0 16px; }
+    h1 { font-size: clamp(1.5rem, 4vw, 2rem); line-height: 1.2; color: var(--donker); margin-bottom: 10px; }
+    .sub { color: var(--grijs); }
+    .kaart { background: var(--wit); border: 1px solid var(--rand); border-radius: 12px; padding: 20px; margin-bottom: 14px; }
+    .vraag { font-weight: 600; color: var(--donker); margin-bottom: 10px; }
+    .keuzes { display: flex; flex-wrap: wrap; gap: 8px; }
+    .keuzes label { border: 1px solid var(--rand); border-radius: 999px; padding: 6px 14px; cursor: pointer; background: var(--wit); }
+    .keuzes input { margin-right: 6px; }
+    .keuzes label:has(input:checked) { border-color: var(--accent); background: var(--accent-licht); }
+    textarea { width: 100%; min-height: 80px; padding: 10px 12px; font: inherit; border: 1px solid var(--rand); border-radius: 8px; }
+    textarea:focus { outline: 2px solid var(--accent); border-color: transparent; }
+    .weetniet { display: inline-flex; gap: 6px; align-items: center; margin-top: 8px; color: var(--grijs); font-size: .9rem; cursor: pointer; }
+    .vervang { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--rand); }
+    .vervang .vraag { font-weight: 500; }
+    button { background: var(--accent); color: var(--wit); border: 0; border-radius: 8px; padding: 14px 24px; font-size: 1rem; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    .melding { padding: 14px 16px; border-radius: 8px; margin: 12px 0; }
+    .melding.rood { background: var(--rood-licht); color: var(--rood); }
+    .melding.groen { background: var(--accent-licht); color: #1f6f55; }
+    .klein { font-size: .85rem; color: var(--grijs); }
+    .verborgen { display: none; }
+    main { padding-bottom: 60px; }
+  </style>
+</head>
+<body>
+  <nav><div class="container"><a class="logo" href="index.html">AI-<span>Spiegel</span></a></div></nav>
+  <main class="container">
+    <header>
+      <h1 id="titel">Een paar vragen over je bedrijf</h1>
+      <p class="sub" id="uitleg">Even laden…</p>
+    </header>
+    <div id="melding"></div>
+    <!-- Buiten het formulier: een verborgen vak laat Turnstile niet starten. -->
+    <div class="cf-turnstile" data-sitekey="0x4AAAAAAGimCcSrobtvT-MN" data-appearance="interaction-only" data-language="nl" data-callback="mensKlaar"></div>
+    <form id="formulier" class="verborgen" novalidate>
+      <div id="vragen"></div>
+      <div class="kaart">
+        <div class="vraag" id="eigenlabel">Heb je zelf nog een vraag voor mij? (mag leeg blijven)</div>
+        <textarea name="eigen_vraag" id="eigen_vraag" maxlength="1000"></textarea>
+      </div>
+      <p style="margin:14px 0"><button type="submit" id="verstuur">Antwoorden versturen</button></p>
+      <p class="klein" id="privacy">Je antwoorden gebruik ik alleen om de teksten voor je website te maken. Ze worden 12 maanden na je aanvraag automatisch verwijderd. <a href="privacy.html">Privacy</a></p>
+    </form>
+  </main>
+  <script>
+    // Het formulier van de intake-agent. De geheime code staat achter # in de link: die gaat nooit mee naar een server
+    // in het adres, alleen in de inhoud van het verzoek aan de worker.
+    const WORKER_URL = "https://ai-spiegel.noah-fc5.workers.dev";
+    const code = new URLSearchParams(location.hash.slice(1)).get("k") || "";
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    let toon = "je";
+    const t = (je, u) => toon === "u" ? u : je;
+
+    let mensPas = "";
+    async function naarWorker(pad, body) {
+      const koppen = { "Content-Type": "application/json" };
+      let metBewijs = false;
+      if (mensPas) koppen["X-Mens-Pas"] = mensPas;
+      else if (window.turnstile) {
+        const bewijs = turnstile.getResponse();
+        if (bewijs) { koppen["X-Mens-Token"] = bewijs; metBewijs = true; }
+      }
+      const r = await fetch(WORKER_URL + pad, { method: "POST", headers: koppen, body: JSON.stringify(body) });
+      const pas = r.headers.get("X-Mens-Pas");
+      if (pas) mensPas = pas;
+      const data = await r.json().catch(() => ({}));
+      if (data.mens_nodig) mensPas = "";
+      if ((metBewijs || data.mens_nodig) && window.turnstile) turnstile.reset();
+      return { r, data };
+    }
+
+    function fout(tekst) { $("melding").innerHTML = `<div class="melding rood">${esc(tekst)}</div>`; }
+
+    function vraagHtml(v) {
+      const invoer = v.keuzes && v.keuzes.length
+        ? `<div class="keuzes">${v.keuzes.map(k => `<label><input type="radio" name="${v.id}" value="${esc(k)}">${esc(k)}</label>`).join("")}
+             <label><input type="radio" name="${v.id}" value="__weetniet">Weet ik niet</label></div>`
+        : `<textarea name="${v.id}" maxlength="1000"></textarea>
+           <label class="weetniet"><input type="checkbox" name="${v.id}__weetniet"> Weet ik niet</label>`;
+      const vervang = v.vervang ? `<div class="vervang verborgen" id="${v.id}__vervangvak">
+          <div class="vraag">${t("Geen probleem. Misschien weet je dit wel:", "Geen probleem. Misschien weet u dit wel:")} ${esc(v.vervang)}</div>
+          <textarea name="${v.id}__vervang" maxlength="1000"></textarea></div>` : "";
+      return `<div class="kaart" data-vraag="${v.id}"><div class="vraag">${esc(v.vraag)}</div>${invoer}${vervang}</div>`;
+    }
+
+    // "Weet ik niet" gekozen? Dan direct de makkelijkere vraag tonen (als die er is).
+    function weetNietBijwerken(id) {
+      const vak = $(id + "__vervangvak");
+      if (!vak) return;
+      const form = $("formulier");
+      const radio = form.querySelector(`input[name="${id}"]:checked`);
+      const vink = form.querySelector(`input[name="${id}__weetniet"]`);
+      const weetNiet = (radio && radio.value === "__weetniet") || (vink && vink.checked);
+      vak.classList.toggle("verborgen", !weetNiet);
+    }
+
+    let vragen = [], geladen = false;
+    async function laden() {
+      if (geladen) return;
+      if (!/^[A-Za-z0-9_-]{32}$/.test(code)) { $("uitleg").textContent = ""; fout("Deze link is niet compleet. Kopieer de hele link uit de mail, of mail me even."); return; }
+      geladen = true;
+      try {
+        const { r, data } = await naarWorker("/intake/vragen", { code });
+        if (!r.ok) { geladen = r.status !== 403; $("uitleg").textContent = ""; fout(data.fout || "Er ging iets mis. Probeer het later nog eens."); return; }
+        toon = data.toon === "u" ? "u" : "je";
+        if (data.bedrijf) $("titel").textContent = t(`Een paar vragen over ${data.bedrijf}`, `Een paar vragen over ${data.bedrijf}`);
+        if (data.al_beantwoord) { $("uitleg").textContent = ""; $("melding").innerHTML = `<div class="melding groen">${t("Je hebt deze vragen al beantwoord. Dank je wel!", "U heeft deze vragen al beantwoord. Hartelijk dank!")}</div>`; return; }
+        vragen = data.vragen || [];
+        $("uitleg").textContent = t(
+          `${vragen.length} korte vragen, ongeveer ${data.minuten} minuten. Met je antwoorden maak ik eerlijke teksten voor je website. Weet je iets niet? Kies "weet ik niet": dat is geen probleem.`,
+          `${vragen.length} korte vragen, ongeveer ${data.minuten} minuten. Met uw antwoorden maak ik eerlijke teksten voor uw website. Weet u iets niet? Kies "weet ik niet": dat is geen probleem.`);
+        $("eigenlabel").textContent = t("Heb je zelf nog een vraag voor mij? (mag leeg blijven)", "Heeft u zelf nog een vraag voor mij? (mag leeg blijven)");
+        $("privacy").firstChild.textContent = t("Je antwoorden gebruik ik alleen om de teksten voor je website te maken. Ze worden 12 maanden na je aanvraag automatisch verwijderd. ",
+          "Uw antwoorden gebruik ik alleen om de teksten voor uw website te maken. Ze worden 12 maanden na uw aanvraag automatisch verwijderd. ");
+        $("vragen").innerHTML = vragen.map(vraagHtml).join("");
+        $("formulier").classList.remove("verborgen");
+        $("formulier").addEventListener("change", e => { const id = (e.target.name || "").split("__")[0]; if (id) weetNietBijwerken(id); });
+      } catch { geladen = false; fout("De verbinding lukte niet. Ververs de pagina en probeer het opnieuw."); }
+    }
+
+    $("formulier").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = new FormData($("formulier"));
+      const antwoorden = {};
+      for (const v of vragen) {
+        const waarde = String(f.get(v.id) || "").trim();
+        const weet_niet = waarde === "__weetniet" || f.get(v.id + "__weetniet") === "on" || !waarde;
+        antwoorden[v.id] = { antwoord: weet_niet ? "" : waarde, weet_niet, vervang_antwoord: String(f.get(v.id + "__vervang") || "").trim() };
+      }
+      const knop = $("verstuur"); knop.disabled = true; knop.textContent = "Versturen…";
+      try {
+        const { r, data } = await naarWorker("/intake/antwoorden", { code, antwoorden, eigen_vraag: String(f.get("eigen_vraag") || "") });
+        if (!r.ok) { fout(data.fout || "Versturen lukte niet. Probeer het zo nog eens."); knop.disabled = false; knop.textContent = "Antwoorden versturen"; return; }
+        $("formulier").classList.add("verborgen"); $("uitleg").textContent = "";
+        $("melding").innerHTML = `<div class="melding groen"><strong>${t("Dank je wel!", "Hartelijk dank!")}</strong> ${t("Ik ga met je antwoorden aan de slag en laat van me horen.", "Ik ga met uw antwoorden aan de slag en laat van me horen.")}</div>`;
+      } catch { fout("De verbinding lukte niet. Probeer het zo nog eens."); knop.disabled = false; knop.textContent = "Antwoorden versturen"; }
+    });
+
+    // Laden zodra Turnstile klaar is; staat Turnstile uit of laadt hij niet, dan na 3 seconden toch proberen.
+    window.mensKlaar = () => laden();
+    setTimeout(laden, 3000);
+  </script>
+</body>
+</html>
