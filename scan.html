@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Gratis AI-Spiegel scan | Kan AI jouw website lezen? | Noah Bruinsma</title>
-  <meta name="description" content="Gratis scan in 15 seconden: hoe goed kunnen ChatGPT, Google Gemini en andere AI-assistenten jouw bedrijfswebsite lezen? 20 controles, direct resultaat, met uitleg.">
+  <meta name="description" content="Gratis scan in 15 seconden: hoe goed kunnen ChatGPT, Claude en andere AI-assistenten jouw bedrijfswebsite lezen? 20 controles, direct resultaat, met uitleg.">
   <!-- Cloudflare Turnstile: controleert of de bezoeker een mens is (meestal onzichtbaar). -->
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 
@@ -155,7 +155,7 @@
         <!-- Alleen zichtbaar als Cloudflare twijfelt; anders merkt de bezoeker er niets van. -->
         <div class="cf-turnstile" data-sitekey="0x4AAAAAAGimCcSrobtvT-MN" data-appearance="interaction-only" data-language="nl" style="flex-basis:100%"></div>
       </form>
-      <p class="klein">We bekijken alleen je openbare homepage, net zoals een zoekmachine dat doet.</p>
+      <p class="klein">We lezen alleen openbare pagina's van je website (je homepage en een paar belangrijke pagina's), net zoals een zoekmachine dat doet.</p>
     </div>
   </header>
 
@@ -286,7 +286,7 @@
 
     // 🤖 Live AI-check: we stellen de AI's de vragen die júist deze klanten stellen.
     // Een kapper: "een goede kapper in Rotterdam". Een landelijk adviesbureau: een vraag over hun vak, zonder plaats.
-    let laatsteAi = "", laatsteAiDetail = null;
+    let laatsteAiId = null;   // bonnummer van de AI-check: de worker bewaart de uitslag zelf
     const GOED = /(bedrijf|kantoor|restaurant|café|cafe|bureau|atelier|centrum|hotel|instituut|huis)$/i;
     function standaardVragen(d) {
       if ((d.vragen || []).length) return d.vragen.slice(0, 3);
@@ -338,10 +338,7 @@
           const { r, data: a } = await naarWorker("/ai-check", { naam: document.getElementById("ai_naam").value, website: d.website, plaats: d.plaats || "", vragen });
           if (!r.ok) throw new Error(a.fout || "De AI-check lukte niet.");
           vak2.innerHTML = aiUitslagHtml(a);
-          laatsteAiDetail = a.vragen.map(q => ({ vraag: q.vraag, per: q.per }));
-          laatsteAi = a.totaal.filter(t => t.gecontroleerd).map(t => t.antwoorden
-            ? `${t.naam} noemt je in ${t.antwoorden_genoemd} van de ${t.antwoorden} antwoorden (${t.gecontroleerd} ${t.gecontroleerd === 1 ? "vraag" : "vragen"}, elk ${a.herhalingen || 1} keer gesteld).`
-            : `${t.naam}: genoemd bij ${t.genoemd} van ${t.gecontroleerd}`).join(" ");
+          laatsteAiId = a.ai_id || null;
         } catch (err) {
           vak2.innerHTML = `<div class="melding fout" style="margin-top:14px">${esc(err.message)}</div>`;
         } finally {
@@ -491,9 +488,7 @@
               naam: document.getElementById("naam").value,
               email: document.getElementById("email").value,
               website: laatsteScan ? laatsteScan.website : document.getElementById("website").value,
-              score: laatsteScan && !laatsteScan.geen_eigen_site ? laatsteScan.score : null,
-              ai: laatsteAi,
-              ai_detail: laatsteAiDetail,
+              ai_id: laatsteAiId,
               toestemming: document.getElementById("toestemming").checked,
               extra_veld: document.getElementById("extra_veld").value,
           });
