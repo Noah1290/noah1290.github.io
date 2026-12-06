@@ -359,7 +359,12 @@
         const kaarten = q.per.filter(x => !nietAan.has(x.naam)).map(x => {
           const [icoon, tekst0, kleur] = UITSLAG[x.status] || UITSLAG.onbekend;
           // Met herhalingen: "Genoemd in 2 van 3 antwoorden" in plaats van een losse ja/nee.
-          const tekst = x.van > 1 ? (x.status === "genoemd" ? `Genoemd in ${x.keer} van de ${x.van} antwoorden` : `In geen van de ${x.van} antwoorden genoemd`) : tekst0;
+          // Antwoorden zonder lijst met bedrijven (bijv. alleen tips) tellen niet mee: zeg dat dan ook, anders klopt "3 keer gevraagd" niet met de telling.
+          const gesteld = a.herhalingen || x.van || 1, minder = x.status !== "onbekend" && x.van < gesteld;
+          const bruikbaar = minder ? " bruikbare" : "";
+          const tekst = x.van > 1 ? (x.status === "genoemd" ? `Genoemd in ${x.keer} van de ${x.van}${bruikbaar} antwoorden` : `In geen van de ${x.van}${bruikbaar} antwoorden genoemd`)
+            : minder ? (x.status === "genoemd" ? "Genoemd in het enige bruikbare antwoord" : "Niet genoemd in het enige bruikbare antwoord") : tekst0;
+          const minderRegel = minder ? `<div class="klein">${gesteld - x.van} van de ${gesteld} antwoorden gaven geen lijst met bedrijven (bijvoorbeeld alleen tips) en tellen niet mee.</div>` : "";
           // Op welke plek? "Op plek 1" of "op plek 1 en 4" (per antwoord waarin je genoemd wordt).
           const pl = (x.plekken || []).filter(Boolean);
           const plekRegel = x.status === "genoemd" && pl.length
@@ -376,7 +381,7 @@
                 `<div class="klein" style="margin-top:8px;white-space:pre-wrap;border-left:3px solid ${a.genoemd ? "var(--accent)" : "#ddd"};padding-left:8px"><strong>Antwoord ${i + 1}${a.genoemd ? (a.plek ? ` ✅ jij op plek ${a.plek}${a.van_bedrijven ? ` van ${a.van_bedrijven}` : ""}` : " ✅") : ""}</strong>\n${esc(a.tekst)}</div>`).join("")}</details>`
             : "";
           return `<div class="ai-kaart"><div class="kop">${esc(x.naam)}</div>
-            <div class="uitslag" style="color:${kleur}">${icoon} ${tekst}</div>${plekRegel}${lijst}${antw}</div>`;
+            <div class="uitslag" style="color:${kleur}">${icoon} ${tekst}</div>${minderRegel}${plekRegel}${lijst}${antw}</div>`;
         }).join("");
         return `<div class="ai-vraagblok"><div class="ai-vraag">“${esc(q.vraag)}”</div><div class="ai-raster" style="grid-template-columns:repeat(${Math.max(1, q.per.filter(x => !nietAan.has(x.naam)).length)},1fr)">${kaarten}</div></div>`;
       }).join("");
@@ -386,8 +391,9 @@
       const concurrenten = [...new Set(a.vragen.flatMap(q => q.per.flatMap(x => (x.bedrijven || []).filter(b => !b.jij).map(b => b.naam))))].slice(0, 5);
       let samenvatting = "";
       if (t.length) {
+        const vol = (x) => x.antwoorden === x.gecontroleerd * (a.herhalingen || 1);
         const regels = t.map(x => x.antwoorden
-          ? `${esc(x.naam)} noemt je in <strong>${x.antwoorden_genoemd} van de ${x.antwoorden}</strong> antwoorden`
+          ? `${esc(x.naam)} noemt je in <strong>${x.antwoorden_genoemd} van de ${x.antwoorden}</strong>${vol(x) ? "" : " bruikbare"} antwoorden`
           : `${esc(x.naam)} noemt je bij <strong>${x.genoemd} van de ${x.gecontroleerd}</strong> ${x.gecontroleerd === 1 ? "vraag" : "vragen"}`).join(" · ");
         const nul = t.every(x => x.genoemd === 0), alles = t.every(x => x.antwoorden ? x.antwoorden_genoemd === x.antwoorden : x.genoemd === x.gecontroleerd);
         const soort = nul ? "fout" : alles ? "goed" : "info";
@@ -398,7 +404,7 @@
         samenvatting = `<div class="ai-samenvatting melding ${soort}">${regels}.${slot}</div>`;
       }
       return `${blokken}${samenvatting}
-        <p class="klein">AI-antwoorden verschillen per keer en per persoon${(a.herhalingen || 1) > 1 ? `. Daarom stelden we elke vraag ${a.herhalingen} keer` : ""}. Dit is een momentopname van ${esc(a.gecontroleerd_op)}, met zoeken op internet aan, zoals in de echte apps.${nietAan.size ? ` Nog niet in deze check: ${[...nietAan].map(esc).join(" en ")}.` : ""}</p>`;
+        <p class="klein">AI-antwoorden verschillen per keer en per persoon${(a.herhalingen || 1) > 1 ? `. Daarom stelden we elke vraag ${a.herhalingen} keer. Antwoorden zonder lijst met bedrijven (bijvoorbeeld alleen tips) tellen niet mee` : ""}. Dit is een momentopname van ${esc(a.gecontroleerd_op)}, met zoeken op internet aan, zoals in de echte apps.${nietAan.size ? ` Nog niet in deze check: ${[...nietAan].map(esc).join(" en ")}.` : ""}</p>`;
     }
 
     // Waarom dit loont: eerlijk, zonder garanties die niemand kan geven.
