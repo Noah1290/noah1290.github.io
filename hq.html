@@ -204,7 +204,7 @@ const PRIJS_VAN = {
   "Beveiligde verbinding (https)": "https", "llms.txt aanwezig": "llms", "Werkt goed op mobiel": "mobiel",
   "Reviews of beoordelingen zichtbaar": "reviews", "Sitemap aanwezig": "sitemap",
 };
-const PRIJS_NAAM = { schema: "Visitekaartje voor AI (gestructureerde data) met adres, telefoon en openingstijden",
+const PRIJS_NAAM = { schema: "AI-visitekaartje: een stukje code (onzichtbaar voor bezoekers) met je adres, telefoon en openingstijden",
   robots: "AI-assistenten toegang geven", titel: "Paginatitel die zegt wat je doet en waar", meta: "Korte samenvatting voor Google en AI",
   contact: "Telefoon en adres goed vindbaar", tekst: "Heldere tekst over je diensten en werkgebied", https: "Beveiligde verbinding (https)",
   llms: "llms.txt: uitleg voor AI-assistenten", mobiel: "Website geschikt voor telefoons", reviews: "Reviews zichtbaar op je website",
@@ -857,7 +857,7 @@ window.openLead = function (id) {
     <div id="googlevak">${googleHtml(l)}</div>
 
     <h2>Verbeterpunten (${(r.punten || []).length})</h2>
-    ${(r.punten || []).map(p => `<div style="margin-bottom:6px"><strong>${esc(p.naam)}</strong> <span class="klein">${p.punten}/${p.maximum} · ±${inst.minuten[p.naam] ?? 30} min</span></div>`).join("") || '<p class="klein">Geen rapport bewaard.</p>'}
+    ${(r.punten || []).map(p => `<div style="margin-bottom:6px"><strong>${esc(p.label || p.naam)}</strong> <span class="klein">${p.punten}/${p.maximum} · ±${inst.minuten[p.naam] ?? 30} min</span></div>`).join("") || '<p class="klein">Geen rapport bewaard.</p>'}
     ${l.id ? `<p style="margin-top:8px"><button class="licht klein" onclick="toonRapport('${esc(l.id)}')">Toon volledig rapport met bewijs</button></p><div id="rapportvak"></div>` : ""}
 
     <h2>Offerte</h2>
