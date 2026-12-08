@@ -472,6 +472,43 @@ function kostenHtml() {
       <div class="klein" style="margin-top:6px">${esc(kosten.uitleg)}</div>
     </div>`;
 }
+// =====================================================================
+// "WACHT OP JOU"-INBOX (v50): alles wat op Noah wacht, uitgerekend door de worker
+// =====================================================================
+let inbox = null;
+const INBOX_KLEUR = { klant: "var(--rood)", geld: "var(--oranje)", kwaliteit: "var(--blauw)", leren: "var(--groen, #16a34a)" };
+function wachtTijd(ms) {
+  if (!ms) return "";
+  const dagen = Math.floor((Date.now() - ms) / 86400000);
+  return dagen <= 0 ? "vandaag" : dagen === 1 ? "1 dag" : `${dagen} dagen`;
+}
+function inboxHtml() {
+  if (!inbox || !Array.isArray(inbox.punten) || !inbox.soorten) return `<div class="kaart"><h2 style="margin-top:0">Wacht op jou</h2><p class="klein">Inbox kon niet geladen worden (worker bijgewerkt?).</p></div>`;
+  const p = inbox.punten || [];
+  const groepen = Object.keys(inbox.soorten).filter(s => p.some(x => x.soort === s));
+  return `<div class="kaart" id="inbox">
+    <h2 style="margin-top:0">📬 Wacht op jou <span class="klein">(${p.length} ${p.length === 1 ? "punt" : "punten"})</span></h2>
+    ${!p.length ? `<p>Niets wacht op je. 👍</p>` : ""}
+    ${groepen.map(s => `<h3 style="margin:14px 0 4px;color:${INBOX_KLEUR[s]}">${esc(inbox.soorten[s])} (${inbox.telling[s]})</h3>
+      ${p.filter(x => x.soort === s).map(x => `<div class="taak" style="${x.rood ? "border-left:4px solid var(--rood);padding-left:8px" : ""}">
+        <div class="wat"><strong>${esc(x.titel)}</strong>${x.wie ? ` — ${esc(x.wie)}` : ""}
+          <div class="klein">${esc(x.waarom || "")} · ${esc(x.agent)}${x.sinds ? ` · wacht ${wachtTijd(x.sinds)}` : ""}${x.rood ? ' · <span style="color:var(--rood)">te lang!</span>' : ""}</div></div>
+        <button class="licht klein" onclick='inboxGa(${JSON.stringify(x.knop).replace(/'/g, "&#39;")})'>${esc(x.knop.tekst)}</button>
+        <button class="licht klein" title="Tot morgenochtend wegzetten" onclick='inboxLater(${JSON.stringify(x.id).replace(/'/g, "&#39;")}, this)'>Later</button>
+      </div>`).join("")}`).join("")}
+    ${inbox.weggezet ? `<p class="klein" style="margin-top:10px">${inbox.weggezet} ${inbox.weggezet === 1 ? "punt" : "punten"} weggezet tot morgen${inbox.weggezet_rood ? `, waarvan <span style="color:var(--rood)">${inbox.weggezet_rood} te lang wachtend</span>` : ""}.</p>` : ""}
+  </div>`;
+}
+window.inboxGa = function (knop) {
+  if (knop.tab) { document.querySelector(`nav [data-tab="${knop.tab}"]`).click(); return; }
+  openLead(knop.lead);
+  if (knop.blok) setTimeout(() => { const el = $(knop.blok); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 300);
+};
+window.inboxLater = async function (id, knop) {
+  knop.disabled = true;
+  try { inbox = await api("inbox", { id, later: true }); toonVandaag(); }
+  catch (e) { alert(e.message); knop.disabled = false; }
+};
 function toonVandaag() {
   const nu = new Date();
   const vandaag = planning.dagen.find(d => dagSleutel(d.dag) === dagSleutel(nu));
@@ -487,17 +524,9 @@ function toonVandaag() {
   const punten = [];
   if (!isWerkdag(nu)) punten.push("Vandaag is geen werkdag in je planning. Geniet ervan!");
   else punten.push(`Vandaag staan er <strong>${vandaag ? vandaag.blokken.length : 0} taken</strong> gepland (${uren(minutenVandaag)})${afsprVandaag.length ? ` en ${afsprVandaag.length} ${afsprVandaag.length === 1 ? "afspraak" : "afspraken"}` : ""}.`);
-  if (nieuw.length) punten.push(`Er ${nieuw.length === 1 ? "staat <strong>1 nieuwe aanvraag</strong>" : `staan <strong>${nieuw.length} nieuwe aanvragen</strong>`} klaar. Die krijgen binnen ${inst.termijn_rapport} werkdagen een rapport.`);
   if (teLaat.length) punten.push(`<span style="color:var(--rood)">⚠️ ${teLaat.length} ${teLaat.length === 1 ? "taak haalt" : "taken halen"} de afgesproken datum niet.</span> Kijk bij Planning; maak extra tijd vrij of spreek een nieuwe datum af.`);
   else if (krap.length) punten.push(`<span style="color:var(--oranje)">${krap.length} ${krap.length === 1 ? "taak zit" : "taken zitten"} krap op de deadline.</span> Liever vandaag dan morgen.`);
   else punten.push("Alles ligt op schema, met buffer voor uitloop. 👍");
-  // Nameting (v48): meldingen.
-  for (const l of leads) {
-    const nm = l.nameting, wie = esc(l.bedrijf || l.naam || "klant"), knop = `<a href="#" onclick="openLead('${esc(l.id)}');return false">open</a>`;
-    if (l.status === "opgeleverd" && !l.opgeleverd_op) punten.push(`${wie} staat op opgeleverd, maar zonder datum: vul "opgeleverd op" in, anders komt er geen nameting (${knop}).`);
-    if (nm && nm.geen_verbetering && !nm.afgehandeld) punten.push(`<span style="color:var(--rood)">📉 Nameting ${wie}: na ${nm.week} weken niet vaker genoemd.</span> Laat de bouw-agent een voorstel maken (${knop}).`);
-    else if (nm && !nm.verslag_verstuurd) punten.push(`📊 Nameting ${wie} (week ${nm.week}) is klaar: bekijk het verslag en stuur het door als je wilt (${knop}).`);
-  }
   if (lever4) punten.push(`Komt er nu een nieuwe klant bij (klus van ±4 uur)? Dan kun je opleveren op <strong>${DAGEN_LANG[lever4.getDay()]} ${lever4.getDate()}-${lever4.getMonth() + 1}</strong>. Beloof niet eerder.`);
 
   const blokken = vandaag ? vandaag.blokken : [];
@@ -516,6 +545,7 @@ function toonVandaag() {
   $("tab-vandaag").innerHTML = `
     <h1>${groet}, Noah</h1>
     <p class="sub">${DAGEN_LANG[nu.getDay()]} ${nu.getDate()}-${nu.getMonth() + 1}-${nu.getFullYear()}</p>
+    ${inboxHtml()}
     <div class="kaart secretaresse">
       <div class="groet">📋 Je secretaresse</div>
       <ul>${punten.map(p => `<li>${p}</li>`).join("")}</ul>
@@ -1233,8 +1263,8 @@ function alles() {
 }
 
 async function laden() {
-  const [a, b, c, k] = await Promise.all([api("leads"), api("afspraken"), api("instellingen"), api("kosten").catch(() => null)]);
-  kosten = k;
+  const [a, b, c, k, ib] = await Promise.all([api("leads"), api("afspraken"), api("instellingen"), api("kosten").catch(() => null), api("inbox").catch(() => null)]);
+  kosten = k; inbox = ib;
   leads = a.leads || [];
   afspraken = b.afspraken || [];
   // Opgeslagen instellingen over de standaard heen leggen (zo komen nieuwe velden er vanzelf bij).
@@ -1311,7 +1341,7 @@ function toonLeren(d) {
         <span class="klein">${Object.entries(x.branches).map(([b, n]) => `${esc(b)}: ${n}`).join(" · ") || "nog geen branches"}</span></div></div>`; }).join("")}</div>
     <div id="bankvak"></div>
     <h2>Runs</h2>
-    <p><label><input type="checkbox" id="leren-alles" style="width:auto;margin-right:6px" ${lerenAlles ? "checked" : ""}> Ook goedgekeurde en al beoordeelde runs tonen</label></p>
+    <p><label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="leren-alles" style="width:auto;margin:0" ${lerenAlles ? "checked" : ""}> Ook goedgekeurde en al beoordeelde runs tonen</label></p>
     ${(d.dossiers || []).length ? "" : `<div class="kaart">Niets te beoordelen. 👍</div>`}
     ${(d.dossiers || []).map(x => `<div class="kaart" data-dossier="${esc(x.id)}">
       <h2 style="margin-top:0">${AGENT_NAAM[x.agent] || esc(x.agent)}: <span style="${x.uitkomst === "AFGEKEURD" ? "color:var(--rood)" : ""}">${esc(x.uitkomst)}</span></h2>
