@@ -466,6 +466,7 @@ function kostenHtml() {
       ${balk(kosten.scans_met_claude, "Scans met Claude (daarna zuinige stand)")}
       ${balk(kosten.ai_vragen, "Live AI-vragen")}
       ${kosten.intake ? balk(kosten.intake, "Intake-vragenlijsten") : ""}
+      ${kosten.nameting ? balk(kosten.nameting, "Nametingen (na 4 en 12 weken)") : ""}
       ${kosten.google ? balk(kosten.google, "Google-opzoekingen") : ""}
       ${kosten.browser ? (kosten.browser.gekoppeld ? balk(kosten.browser, "Browser-opnames (JavaScript-sites en screenshots)") : '<div class="klein" style="margin:6px 0">Browser nog niet gekoppeld in Cloudflare (binding BROWSER): geen screenshots en JavaScript-sites blijven "onbekend".</div>') : ""}
       <div class="klein" style="margin-top:6px">${esc(kosten.uitleg)}</div>
@@ -490,6 +491,13 @@ function toonVandaag() {
   if (teLaat.length) punten.push(`<span style="color:var(--rood)">⚠️ ${teLaat.length} ${teLaat.length === 1 ? "taak haalt" : "taken halen"} de afgesproken datum niet.</span> Kijk bij Planning; maak extra tijd vrij of spreek een nieuwe datum af.`);
   else if (krap.length) punten.push(`<span style="color:var(--oranje)">${krap.length} ${krap.length === 1 ? "taak zit" : "taken zitten"} krap op de deadline.</span> Liever vandaag dan morgen.`);
   else punten.push("Alles ligt op schema, met buffer voor uitloop. 👍");
+  // Nameting (v48): meldingen.
+  for (const l of leads) {
+    const nm = l.nameting, wie = esc(l.bedrijf || l.naam || "klant"), knop = `<a href="#" onclick="openLead('${esc(l.id)}');return false">open</a>`;
+    if (l.status === "opgeleverd" && !l.opgeleverd_op) punten.push(`${wie} staat op opgeleverd, maar zonder datum: vul "opgeleverd op" in, anders komt er geen nameting (${knop}).`);
+    if (nm && nm.geen_verbetering && !nm.afgehandeld) punten.push(`<span style="color:var(--rood)">📉 Nameting ${wie}: na ${nm.week} weken niet vaker genoemd.</span> Laat de bouw-agent een voorstel maken (${knop}).`);
+    else if (nm && !nm.verslag_verstuurd) punten.push(`📊 Nameting ${wie} (week ${nm.week}) is klaar: bekijk het verslag en stuur het door als je wilt (${knop}).`);
+  }
   if (lever4) punten.push(`Komt er nu een nieuwe klant bij (klus van ±4 uur)? Dan kun je opleveren op <strong>${DAGEN_LANG[lever4.getDay()]} ${lever4.getDate()}-${lever4.getMonth() + 1}</strong>. Beloof niet eerder.`);
 
   const blokken = vandaag ? vandaag.blokken : [];
@@ -876,6 +884,9 @@ window.openLead = function (id) {
     <h2>Controle-agent <span class="klein">(keurt de oplevering)</span></h2>
     <div id="controlevak"><p class="klein">Laden…</p></div>
 
+    <h2>Nameting <span class="klein">(na 4 en 12 weken: wordt de klant vaker genoemd?)</span></h2>
+    <div id="nametingvak"><p class="klein">Laden…</p></div>
+
     <h2>Mails van je secretaresse</h2>
     <div class="tabjes">${Object.keys(m).map(k => `<button class="licht klein" data-mail="${k}">${{ rapport: "Rapport + offerte", opvolgen: "Opvolgen", oplevering: "Oplevering", herscan: "Herscan" }[k]}</button>`).join("")}</div>
     <div id="mailvak"></div>
@@ -894,6 +905,7 @@ window.openLead = function (id) {
   laadPakket(id);
   laadIntake(id);
   laadControle(id);
+  laadNameting(id);
   const toonMail = (k) => {
     const x = m[k];
     $("mailvak").innerHTML = `<p class="klein">Onderwerp: <strong>${esc(x.onderwerp)}</strong></p><pre>${esc(x.tekst)}</pre>
@@ -990,6 +1002,52 @@ window.downloadPakket = function () {
 // =====================================================================
 const ISTATUS = { concept: "Concept: nog niet goedgekeurd", klaar: "Goedgekeurd: link klaar, nog niet verstuurd", verstuurd: "Verstuurd: wacht op antwoord", beantwoord: "Beantwoord" };
 const UITKOMST = { beantwoord: "✅ beantwoord", vervangvraag: "✅ makkelijkere vraag beantwoord", algemener: "↪ blok wordt algemener", weglaten: "✂️ blok vervalt", noah: "🟡 jij beslist" };
+
+// =====================================================================
+// NAMETING (v48)
+// =====================================================================
+const NM_UITKOMST = { vaker: ["Vaker genoemd ↑", "var(--groen, #16a34a)"], gelijk: ["Gelijk", "var(--oranje)"], minder: ["Minder vaak ↓", "var(--rood)"],
+  onbekend: ["Te weinig bruikbare antwoorden", "var(--grijs, #888)"], eerste_meting: ["Eerste meting", "var(--grijs, #888)"] };
+async function laadNameting(id) {
+  try { toonNameting(id, await api("nameting?id=" + encodeURIComponent(id))); }
+  catch (e) { if ($("nametingvak")) $("nametingvak").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
+}
+window.nametingActie = async function (id, actie, extra = {}, knop) {
+  if (actie === "nu" && !confirm("Nu een nameting doen? Dit kost ±€0,72 aan AI-vragen.")) return;
+  if (actie === "voorstel" && !confirm("De bouw-agent een nieuw voorstel laten maken? Dit kost een paar cent; het huidige pakket blijft staan.")) return;
+  if (knop) { knop.disabled = true; knop.textContent = "Bezig (±30 sec)…"; }
+  try { await api("nameting", { id, actie, ...extra }); await laadNameting(id); laden().catch(() => {}); }
+  catch (e) { alert(e.message); if (knop) { knop.disabled = false; knop.textContent = "Opnieuw proberen"; } }
+};
+function toonNameting(id, d) {
+  const nm = d.nameting, l = leads.find(x => x.id === id) || {};
+  const volgende = d.volgende ? `Volgende geplande nameting: week ${d.volgende.week} (${esc(d.volgende.datum)}), automatisch.`
+    : l.opgeleverd_op ? "Alle geplande nametingen zijn gedaan." : "Nog geen nameting gepland: zet de status op opgeleverd (met datum).";
+  const stats = d.stats && d.stats.verstuurd ? `<p class="klein">Verslagen verstuurd: ${d.stats.verstuurd}, waarvan ${d.stats.ongewijzigd} zonder aanpassing.</p>` : "";
+  const metingen = ((nm && nm.metingen) || []).slice().reverse().map((m, i) => {
+    const [txt, kleur] = NM_UITKOMST[m.eindoordeel] || [m.eindoordeel, ""];
+    const laatste = i === 0;
+    return `<div class="kaart" style="margin:8px 0">
+      <strong>Week ${m.week}</strong> ${m.soort === "handmatig" ? "(handmatig)" : ""} · <span style="color:${kleur};font-weight:600">${esc(txt)}</span>
+      <span class="klein">· leerlabel: ${esc(m.label)}${m.week < 12 ? " (voorlopig)" : ""} · ${esc(m.op)}</span>
+      <ul>${m.vragen.map(v => `<li>${esc(v.vraag)}: ${v.voor.van ? `eerst ${v.voor.keer}/${v.voor.van}` : "eerst niet gemeten"} → nu ${v.na.van ? `${v.na.keer}/${v.na.van}` : "onbekend"}
+        <span class="klein">(${esc((NM_UITKOMST[v.uitkomst] || [v.uitkomst])[0])})</span></li>`).join("")}</ul>
+      ${laatste ? (m.verstuurd_op ? `<p class="klein">Verslag verstuurd op ${esc(m.verstuurd_op)}${m.aangepast ? " (aangepast)" : ""}.</p>`
+        : `<p class="klein">Concept-verslag voor de klant. Pas aan als je wilt, verstuur het zelf, en klik daarna op "Verstuurd".</p>
+           <textarea id="nmverslag" style="width:100%;min-height:220px">${esc(m.verslag)}</textarea>
+           <div class="rij" style="margin-top:6px"><button class="licht klein" onclick="navigator.clipboard.writeText($('nmverslag').value)">Kopieer</button>
+           <button class="klein" onclick="nametingActie('${esc(id)}','verstuurd',{tekst:$('nmverslag').value},this)">Verstuurd</button></div>`) : ""}
+    </div>`; }).join("");
+  const geenVerbetering = l.nameting && l.nameting.geen_verbetering && !l.nameting.afgehandeld;
+  const voorstel = nm && nm.voorstel ? `<div class="kaart" style="margin:8px 0"><strong>Voorstel van de bouw-agent</strong> <span class="klein">(${esc(nm.voorstel.gemaakt_op)})</span>
+      ${(nm.voorstel.onderdelen || []).filter(o => o.nieuw).map(o => `<p><b>${esc(o.titel)}</b><br>${esc(o.nieuw)}</p>`).join("") || "<p class='klein'>Geen nieuwe tekstblokken.</p>"}</div>` : "";
+  $("nametingvak").innerHTML = `<p class="klein">${volgende}</p>${stats}
+    ${geenVerbetering ? `<div class="melding rood">Na ${l.nameting.week} weken niet vaker genoemd.
+      <div class="rij" style="margin-top:6px"><button class="klein" onclick="nametingActie('${esc(id)}','voorstel',{},this)">Bouw-agent: maak een voorstel</button>
+      <button class="licht klein" onclick="nametingActie('${esc(id)}','afgehandeld',{},this)">Afgehandeld</button></div></div>` : ""}
+    ${voorstel}${metingen || '<p class="klein">Nog geen nameting gedaan.</p>'}
+    <button class="licht klein" onclick="nametingActie('${esc(id)}','nu',{},this)">Nu meten (handmatig)</button>`;
+}
 
 async function laadIntake(id) {
   try { toonIntake(id, await api("intake?id=" + encodeURIComponent(id))); }
@@ -1220,7 +1278,7 @@ function toonLeren(d) {
     <div class="raster">${Object.keys(AGENT_NAAM).map(a => { const x = t[a] || { totaal: 0, te_beoordelen: 0, beoordeeld: 0, branches: {} };
       return `<div class="kaart tegel"><div class="getal">${x.totaal}</div><div class="lbl">${AGENT_NAAM[a]}<br>${x.te_beoordelen} te beoordelen · ${x.beoordeeld} beoordeeld<br>
         <span class="klein">${Object.entries(x.branches).map(([b, n]) => `${esc(b)}: ${n}`).join(" · ") || "nog geen branches"}</span></div></div>`; }).join("")}</div>
-    <p><label><input type="checkbox" id="leren-alles" ${lerenAlles ? "checked" : ""}> Ook goedgekeurde en al beoordeelde runs tonen</label></p>
+    <p><label><input type="checkbox" id="leren-alles" style="width:auto;margin-right:6px" ${lerenAlles ? "checked" : ""}> Ook goedgekeurde en al beoordeelde runs tonen</label></p>
     ${(d.dossiers || []).length ? "" : `<div class="kaart">Niets te beoordelen. 👍</div>`}
     ${(d.dossiers || []).map(x => `<div class="kaart" data-dossier="${esc(x.id)}">
       <h2 style="margin-top:0">${AGENT_NAAM[x.agent] || esc(x.agent)}: <span style="${x.uitkomst === "AFGEKEURD" ? "color:var(--rood)" : ""}">${esc(x.uitkomst)}</span></h2>
