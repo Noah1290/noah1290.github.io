@@ -43,6 +43,7 @@
     .tegel .getal { font-size: 1.8rem; font-weight: 800; color: var(--donker); }
     .tegel .lbl { color: var(--grijs); font-size: 0.85rem; }
     .klein { font-size: 0.82rem; color: var(--grijs); }
+    button.klein:not(.licht) { color: var(--wit); }   /* .klein maakt tekst grijs; op een groene knop moet hij wit blijven */
     .rij { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
     .melding { padding: 12px 14px; border-radius: 10px; margin-bottom: 10px; }
     .melding.rood { background: var(--rood-licht); color: var(--rood); }
@@ -53,6 +54,7 @@
     .label.groen { background: var(--accent-licht); color: var(--accent); }
     .label.oranje { background: #fff4e0; color: #b45309; }
     .label.grijs { background: #eef0f3; color: #6b7280; }
+    .label.rood { background: #fde8e8; color: #b91c1c; }
     .verborgen { display: none !important; }
 
     /* Secretaresse */
@@ -1316,7 +1318,7 @@ function batchHtml(b, redenen) {
   const res = Object.entries(b.resultaat || {}).filter(([k, n]) => n && k !== "geselecteerd").map(([k, n]) => `${esc(redenen[k] || k)}: ${n}`).join(" · ");
   const kanStart = ["wacht_op_start", "gepauzeerd"].includes(b.status);
   return `<div class="kaart" data-batch="${esc(b.id)}">
-    <div class="rij"><strong>${esc(b.bestand || "KvK-lijst")}</strong><span class="label ${kleur}">${tekst}</span><span class="klein">ingelezen ${esc(b.op)}</span></div>
+    <div class="rij"><strong>${esc(b.bestand || "KvK-lijst")}</strong><span class="label ${kleur}">${tekst}</span><span class="label ${b.bron === "kvk" ? "groen" : "grijs"}">${b.bron === "kvk" ? "officieel KvK-bestand" : "handmatige lijst: geen kaarten"}</span><span class="klein">ingelezen ${esc(b.op)}</span></div>
     <p>${t.ingelezen} rijen → <b>${b.totaal} bedrijven over</b> om te onderzoeken.${filter ? `<br><span class="klein">Eruit vóór onderzoek: ${filter}</span>` : ""}</p>
     <p class="klein">Kostenraming (bovengrens): <b>€${r.euro_max}</b> · ${r.plaatsen} plaatsen · max. ${r.ai_aanroepen_max} AI-vragen · ± ${r.dagen} ${r.dagen === 1 ? "dag" : "dagen"}.<br>${esc(r.uitleg || "")}</p>
     ${b.status !== "wacht_op_start" ? `<p>Onderzocht: ${b.volgende} van ${b.totaal} · <b>${(b.resultaat || {}).geselecteerd || 0} geselecteerd</b> · ${b.kosten_ai || 0} AI-vragen gebruikt${res ? `<br><span class="klein">Afgevallen: ${res}</span>` : ""}</p>` : ""}
@@ -1342,6 +1344,7 @@ function toonLeads(d) {
       <p class="klein">CSV met minstens: KvK-nummer, naam, plaats, SBI, werkzame personen en NMI (adres, postcode, rechtsvorm en website mogen erbij).
         NMI en de stoplijst gaan altijd voor. Er gebeurt niets dat geld kost tot je op Start drukt.</p>
       <div class="rij"><input type="file" id="lead-bestand" accept=".csv,text/csv" style="width:auto"><button id="lead-inlezen" class="klein">Inlezen</button></div>
+      <label class="klein"><input type="checkbox" id="lead-kvk"> Dit is het officiële bestand van de KvK, met de echte NMI-kolom (alleen dan mogen er kaarten van komen)</label>
       <div id="lead-melding"></div>
     </div>
     ${d.batches.map(b => batchHtml(b, d.redenen)).join("")}
@@ -1352,6 +1355,22 @@ function toonLeads(d) {
         : `<p class="klein">Nog niemand geselecteerd.</p>`}
       <div id="lead-detail"></div>
     </div>
+    <h2>Kaarten</h2>
+    <div class="kaart" id="kaarten-vak">
+      <p class="klein">Van elk geselecteerd bedrijf maakt de code een A5-kaart en keurt hem (nooit een belofte, kop "ChatGPT raadt…" alleen als ChatGPT dat zelf deed). Jij leest na, keurt goed, print en post.</p>
+      <p>${["geselecteerd", "kaart_klaar", "goedgekeurd"].map(s => `${esc(STATUS_NAAM[s])}: <b>${t[s] || 0}</b>`).join(" · ")}</p>
+      <div class="rij">
+        <button class="klein" id="kaarten-maken">Kaarten maken</button>
+        <button class="licht klein" id="kaarten-print">Goedgekeurde kaarten printen</button>
+        <button class="licht klein" id="kaarten-verstuurd">Goedgekeurde op "verstuurd" zetten</button>
+      </div>
+      <div id="kaarten-melding"></div>
+      ${d.pijplijn.filter(p => p.s === "kaart_klaar").map(p => `<div class="rij" data-kaart="${esc(p.id)}" style="margin-top:8px">
+        <b>${esc(p.n)}</b><span class="klein">${esc(p.p)} · variant ${esc(p.v || "?")}</span>
+        <button class="licht klein kaart-bekijk">Bekijken</button><button class="klein kaart-goed">Goedkeuren</button><button class="licht klein kaart-af">Afkeuren</button></div>`).join("")}
+      <div id="kaart-voorbeeld"></div>
+    </div>
+    <div class="kaart" id="kaart-inst"><p class="klein">Instellingen laden…</p></div>
     <h2>Stoplijst</h2>
     <div class="kaart">
       <p class="klein">Afgemeld voor post (bijv. telefonisch)? Zet het KvK-nummer op de stoplijst: het bedrijf wordt nooit meer benaderd en alles van dit bedrijf wordt weggehaald. We bewaren alleen een onleesbare code van het nummer. Nu op de lijst: ${d.stoplijst}.</p>
@@ -1361,7 +1380,7 @@ function toonLeads(d) {
     const f = $("lead-bestand").files[0];
     if (!f) { $("lead-melding").innerHTML = `<div class="melding oranje">Kies eerst een CSV-bestand.</div>`; return; }
     $("lead-inlezen").disabled = true;
-    try { const u = await api("prospects", { actie: "inlezen", bestand: f.name, csv: await leesBestand(f) });
+    try { const u = await api("prospects", { actie: "inlezen", bestand: f.name, bron: $("lead-kvk").checked ? "kvk" : "handmatig", csv: await leesBestand(f) });
       $("lead-melding").innerHTML = `<div class="melding groen">Ingelezen: ${u.batch.totaal} bedrijven om te onderzoeken. Bekijk de raming en druk op Start.</div>`; laadLeads(); }
     catch (e) { $("lead-melding").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
     finally { $("lead-inlezen").disabled = false; }
@@ -1378,14 +1397,90 @@ function toonLeads(d) {
     const vak = k.closest("[data-batch]");
     try { const { batch } = await api("prospects?batch=" + encodeURIComponent(vak.dataset.batch));
       vak.querySelector(".lead-afgevallen-vak").innerHTML = `<details open><summary>Afgevallen</summary><ul>${(batch.afgevallen || []).map(a =>
-        `<li>${esc(a.n)} (${esc(a.p)}): <span class="klein">${esc(d.redenen[a.r] || a.r)}</span></li>`).join("")}</ul></details>`; }
+        `<li>${esc(a.n)} (${esc(a.p)}): <span class="klein">${esc(d.redenen[a.r] || a.r)}${a.w ? ` (gevonden: <code>${esc(a.w)}</code>, klopte niet)` : ""}</span></li>`).join("")}</ul></details>`; }
     catch (e) { alert(e.message); }
   });
   document.querySelectorAll("[data-prospect]").forEach(tr => tr.onclick = () => toonProspect(tr.dataset.prospect, d));
+  koppelKaarten(d);
   $("stop-knop").onclick = async () => {
     try { const u = await api("prospects", { actie: "stoplijst", kvk: $("stop-kvk").value }); alert(`Op de stoplijst. ${u.verwijderd ? u.verwijderd + " bedrijf weggehaald." : ""}`); laadLeads(); }
     catch (e) { alert(e.message); }
   };
+}
+// KAARTEN (v52): maken → bekijken → goedkeuren → printen → verstuurd. Kaart-HTML komt van de worker (alles ge-escaped)
+// en wordt getoond in een iframe zonder scripts (sandbox).
+function kaartFrame(html) {
+  const f = document.createElement("iframe");
+  f.setAttribute("sandbox", "allow-modals"); f.title = "Voorbeeld kaart";
+  f.style.cssText = "width:100%;height:860px;border:1px solid var(--rand);border-radius:8px;margin-top:8px;background:#eee";
+  f.srcdoc = html; return f;
+}
+function printHtml(html) {
+  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  const w = window.open(url, "_blank", "noopener");
+  if (!w) alert("Je browser blokkeerde het nieuwe venster. Sta pop-ups toe voor deze pagina.");
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+async function koppelKaarten(d) {
+  const melding = (kleur, tekst) => { $("kaarten-melding").innerHTML = `<div class="melding ${kleur}">${tekst}</div>`; };
+  $("kaarten-maken").onclick = async () => {
+    $("kaarten-maken").disabled = true;
+    try { const u = await api("prospects", { actie: "kaarten" });
+      const redenen = Object.entries(u.redenen || {}).map(([r, n]) => `<li>${esc(r)} (${n}×)</li>`).join("");
+      melding(u.GOEDGEKEURD ? "groen" : "oranje", `Klaar: ${u.GOEDGEKEURD} kaarten om na te lezen · ${u.MENS_NODIG} wachten op jou · ${u.AFGEKEURD} afgekeurd.${redenen ? `<ul>${redenen}</ul>` : ""}`);
+      setTimeout(laadLeads, 2500); }
+    catch (e) { melding("rood", esc(e.message)); $("kaarten-maken").disabled = false; }
+  };
+  $("kaarten-print").onclick = async () => {
+    try { const u = await api("prospects?print=1"); if (!u.aantal) return melding("oranje", "Er zijn geen goedgekeurde kaarten."); printHtml(u.html); }
+    catch (e) { melding("rood", esc(e.message)); }
+  };
+  $("kaarten-verstuurd").onclick = async () => {
+    const ids = d.pijplijn.filter(p => p.s === "goedgekeurd").map(p => p.id);
+    if (!ids.length) return melding("oranje", "Er zijn geen goedgekeurde kaarten.");
+    if (!confirm(`${ids.length} kaarten op "verstuurd" zetten? Doe dit pas als ze echt op de post zijn. Vanaf dan tellen QR-scans mee.`)) return;
+    try { const u = await api("prospects", { actie: "verstuurd", ids }); melding("groen", `${u.verstuurd} kaarten op verstuurd gezet.`); laadLeads(); }
+    catch (e) { melding("rood", esc(e.message)); }
+  };
+  document.querySelectorAll("[data-kaart]").forEach(rij => {
+    const id = rij.dataset.kaart;
+    rij.querySelector(".kaart-bekijk").onclick = async () => {
+      try { const u = await api("prospects?kaart=" + encodeURIComponent(id)); const v = $("kaart-voorbeeld"); v.innerHTML = ""; v.appendChild(kaartFrame(u.html)); }
+      catch (e) { alert(e.message); }
+    };
+    rij.querySelector(".kaart-goed").onclick = async () => {
+      try { await api("prospects", { actie: "goedkeuren", id }); laadLeads(); } catch (e) { alert(e.message); }
+    };
+    rij.querySelector(".kaart-af").onclick = async () => {
+      const reden = prompt("Waarom afkeuren? (het bedrijf krijgt dan geen kaart)");
+      if (reden === null) return;
+      try { await api("prospects", { actie: "afkeuren", id, reden }); laadLeads(); } catch (e) { alert(e.message); }
+    };
+  });
+  // Instellingen en A/B-uitslag
+  try {
+    const { instellingen: i, ab } = await api("prospects?instellingen=1");
+    const veld = (k, label, type = "text", plaats = "") => `<label class="klein" style="display:block;margin-top:6px">${label}<br><input type="${type}" data-inst="${k}" value="${esc(i[k] || "")}" placeholder="${esc(plaats)}" style="width:100%"></label>`;
+    const abRij = (v) => `<tr><td>${v}</td>${["verstuurd", "gescand", "gesprek", "klant", "afgemeld"].map(k => `<td>${ab[v][k]}</td>`).join("")}<td>${ab[v].verstuurd ? Math.round(100 * ab[v].gescand / ab[v].verstuurd) + "%" : "–"}</td></tr>`;
+    $("kaart-inst").innerHTML = `<h3>Instellingen kaart</h3>
+      ${veld("afspraak_url", "Afsprakenlink (https://…), achter de tweede QR-code", "url", "https://calendly.com/…")}
+      ${veld("afzender", "Afzender op de kaart")}
+      ${veld("afzender_email", "Contact-e-mail op de kaart", "email")}
+      ${veld("afmeld_email", "E-mail om af te melden (onderaan de kaart)", "email")}
+      ${veld("tekst_a", "Tekst variant A")}
+      ${veld("tekst_b", "Tekst variant B (leeg = kaarten met B wachten op jou)")}
+      <label class="klein" style="display:block;margin-top:6px"><input type="checkbox" id="inst-namen" ${i.namen_tonen ? "checked" : ""}> Namen van de genoemde concurrenten op de kaart zetten</label>
+      <div class="rij" style="margin-top:8px"><button class="klein" id="inst-opslaan">Opslaan</button><span id="inst-melding" class="klein"></span></div>
+      <h3 style="margin-top:16px">A/B-test</h3>
+      <table style="width:100%;border-collapse:collapse"><thead><tr style="text-align:left"><th>Variant</th><th>Verstuurd</th><th>Gescand</th><th>Gesprek</th><th>Klant</th><th>Afgemeld</th><th>Scan-%</th></tr></thead><tbody>${abRij("A")}${abRij("B")}</tbody></table>
+      <p class="klein">Pas na zo'n 50 kaarten per variant zegt dit iets.</p>`;
+    $("inst-opslaan").onclick = async () => {
+      const instellingen = { namen_tonen: $("inst-namen").checked };
+      document.querySelectorAll("[data-inst]").forEach(x => instellingen[x.dataset.inst] = x.value);
+      try { await api("prospects", { actie: "instellingen", instellingen }); $("inst-melding").textContent = "Opgeslagen."; }
+      catch (e) { $("inst-melding").textContent = e.message; }
+    };
+  } catch (e) { $("kaart-inst").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
 }
 async function toonProspect(id, d) {
   const vak = $("lead-detail");
@@ -1399,11 +1494,21 @@ async function toonProspect(id, d) {
       <p>Vraag: “${esc(p.vraag)}” <span class="klein">(gemeten ${esc(p.gemeten_op)})</span><br>${per}</p>
       <p>Wél genoemd: ${p.ai.concurrenten.map(c => `${esc(c.naam)} <span class="klein">(${c.keer}×, ${esc(c.door.join(" en "))})</span>`).join(", ")}</p>
       <p>Kop op de kaart: <b>${p.kop === "chatgpt" ? "ChatGPT raadt …" : "AI-assistenten zoals ChatGPT …"}</b></p>
+      ${p.kaart ? `<p>Kaart: <span class="label ${p.kaart.oordeel === "GOEDGEKEURD" ? "groen" : p.kaart.oordeel === "AFGEKEURD" ? "rood" : "oranje"}">${esc(p.kaart.oordeel)}</span>${p.kaart.redenen.length ? `<br><span class="klein">${p.kaart.redenen.map(esc).join("<br>")}</span>` : ""}</p>` : ""}
+      ${(p.scans || []).length ? `<p class="klein">QR-scans: ${p.scans.map(x => `${esc(x.n)} (${esc(String(x.op).slice(0, 10))})`).join(", ")}</p>` : ""}
+      ${["geselecteerd", "kaart_klaar"].includes(p.status) ? `<div class="rij"><button class="licht klein" id="prospect-kaart">${p.kaart ? "Kaart opnieuw keuren" : "Kaart maken"}</button></div><div id="prospect-kaart-vak"></div>` : ""}
       <p>Scan: <b>${p.scan.score}</b>/100 <span class="klein">(${esc(p.scan.gecontroleerd_op)})</span>${p.scan.zwak.length ? `<br><span class="klein">Zwak: ${p.scan.zwak.map(esc).join(", ")}</span>` : ""}</p>
       <div class="rij"><label class="klein">Status zelf zetten:</label>
         <select id="prospect-status" style="width:auto">${d.handmatig.map(s => `<option value="${s}" ${s === p.status ? "selected" : ""}>${esc(STATUS_NAAM[s])}</option>`).join("")}</select>
         <button class="klein" id="prospect-opslaan">Opslaan</button></div>
       <p class="klein">Geschiedenis: ${(p.geschiedenis || []).map(g => `${esc(STATUS_NAAM[g.status] || g.status)} (${esc(g.op)})`).join(" → ")}</p></div>`;
+    if ($("prospect-kaart")) $("prospect-kaart").onclick = async () => {
+      try { const u = await api("prospects", { actie: "kaart", id });
+        const k = u.prospect.kaart, vak2 = $("prospect-kaart-vak");
+        vak2.innerHTML = `<p><span class="label ${k.oordeel === "GOEDGEKEURD" ? "groen" : k.oordeel === "AFGEKEURD" ? "rood" : "oranje"}">${esc(k.oordeel)}</span> ${k.redenen.map(esc).join(" · ")}</p>`;
+        if (u.html) vak2.appendChild(kaartFrame((await api("prospects?kaart=" + encodeURIComponent(id))).html));
+      } catch (e) { alert(e.message); }
+    };
     $("prospect-opslaan").onclick = async () => {
       try { await api("prospects", { actie: "status", id, status: $("prospect-status").value }); laadLeads(); } catch (e) { alert(e.message); }
     };

@@ -507,6 +507,46 @@
         }
       });
     }
+
+    // Eigen uitslag van een bedrijf dat een kaart kreeg (QR-code → scan.html#p=<code>).
+    // We halen alleen de bewaarde meting op; er wordt niets over de bezoeker opgeslagen.
+    // "Opnieuw meten" vult het websiteadres in, zodat de gewone scan opnieuw draait.
+    async function eigenUitslag() {
+      const m = location.hash.match(/^#p=([a-z0-9]{10})$/);
+      if (!m) return;
+      vak.innerHTML = `<div class="kaart"><p>Uw uitslag wordt geladen…</p></div>`;
+      try {
+        const r = await fetch(WORKER_URL + "/p/" + m[1]);
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.fout || "Uitslag niet gevonden.");
+        const per = Object.entries(d.per || {}).map(([ai, x]) =>
+          `<li>${esc(ai)}: ${x.genoemd ? `${esc(x.genoemd)} van de ${esc(x.van)} keer genoemd` : `niet genoemd (${esc(x.van)} keer gevraagd)`}</li>`).join("");
+        const namen = (d.namen || []).length
+          ? `<p>Wel genoemd:</p><ol>${d.namen.map(n => `<li>${esc(n)}</li>`).join("")}</ol>`
+          : (d.aantal_anderen ? `<p>${esc(d.aantal_anderen)} andere bedrijven werden wél genoemd.</p>` : "");
+        const zwak = (d.zwak || []).length ? `<p style="margin-top:12px">Wat AI op uw website mist:</p><ul>${d.zwak.map(z => `<li>${esc(z)}</li>`).join("")}</ul>` : "";
+        vak.innerHTML = `<div class="kaart" id="eigenuitslag">
+          <span class="label">Uitslag voor ${esc(d.naam)} · ${esc(d.plaats)}</span>
+          <h2 style="margin:8px 0">${esc(d.kop)}</h2>
+          <p>De vraag: "${esc(d.vraag)}" (gemeten op ${esc(String(d.gemeten_op || "").slice(0, 10))}).</p>
+          <ul>${per}</ul>
+          ${namen}
+          <p style="margin-top:12px">Leesbaarheid van uw website voor AI: <strong style="color:${kleur(d.score)}">${esc(d.score)}/100</strong></p>
+          ${zwak}
+          <p class="klein" style="margin-top:12px">AI-antwoorden wisselen per keer en per persoon: dit is een momentopname. Niemand kan beloven dat AI een bedrijf aanraadt; wij vergroten de kans en meten het resultaat.</p>
+          <p style="margin-top:12px"><button type="button" id="opnieuwMeten">Opnieuw meten</button></p>
+        </div>`;
+        document.getElementById("opnieuwMeten").addEventListener("click", () => {
+          const veld = document.getElementById("website");
+          veld.value = d.website || "";
+          veld.scrollIntoView({ behavior: "smooth", block: "center" });
+          document.getElementById("scanknop").focus();
+        });
+      } catch (err) {
+        vak.innerHTML = `<div class="kaart"><p>${esc(err.message || "Uitslag niet gevonden.")} U kunt hierboven uw website opnieuw scannen.</p></div>`;
+      }
+    }
+    eigenUitslag();
   </script>
 </body>
 </html>
