@@ -147,6 +147,7 @@
     <button data-tab="planning">🗓️ Planning</button>
     <button data-tab="aanvragen">📥 Aanvragen <span class="teller" id="teller-nieuw"></span></button>
     <button data-tab="afspraken">🤝 Afspraken</button>
+    <button data-tab="leren">🧠 Leren <span class="teller" id="teller-leren"></span></button>
     <button data-tab="sites">🔗 Sites &amp; tools</button>
     <button data-tab="instellingen">⚙️ Instellingen</button>
     <div class="onder">
@@ -160,6 +161,7 @@
     <section id="tab-planning" class="verborgen"></section>
     <section id="tab-aanvragen" class="verborgen"></section>
     <section id="tab-afspraken" class="verborgen"></section>
+    <section id="tab-leren" class="verborgen"></section>
     <section id="tab-sites" class="verborgen"></section>
     <section id="tab-instellingen" class="verborgen"></section>
   </main>
@@ -1185,6 +1187,61 @@ async function laden() {
   alles();
 }
 
+// =====================================================================
+// LEREN (leerfundament, v47): anonieme dossiers van de agents, Noah beoordeelt alleen MENS_NODIG en AFGEKEURD
+// =====================================================================
+const AGENT_NAAM = { pakket: "Bouw-agent (verbeterpakket)", controle: "Controle-agent", intake: "Intake-agent" };
+const OORDEEL_UITLEG = {
+  klopt: "De agent had gelijk: er moest echt een mens naar kijken, of het was echt fout.",
+  fout: "De agent zat ernaast: het was eigenlijk goed, of hij keurde om de verkeerde reden af.",
+  weet_niet: "Je kunt het niet beoordelen. Ook prima: dan leert de agent van de nameting.",
+};
+let lerenAlles = false;
+async function laadLeren() {
+  const vak = $("tab-leren");
+  vak.innerHTML = `<h1>Leren</h1><p class="sub">Laden…</p>`;
+  try { toonLeren(await api("leren" + (lerenAlles ? "?alles=1" : ""))); }
+  catch (e) { vak.innerHTML = `<h1>Leren</h1><div class="melding rood">${esc(e.message)}</div>`; }
+}
+function dossierInhoud(d) {
+  const u = d.uitvoer || {};
+  if (d.agent === "pakket") return `<ul>${(u.onderdelen || []).filter(o => o.status !== "handmatig").map(o => `<li><b>${esc(o.titel)}</b> (${esc(o.status)})${o.tekst ? `<br><span class="klein">${esc(o.tekst.slice(0, 300))}${o.tekst.length > 300 ? "…" : ""}</span>` : ""}</li>`).join("")}</ul>`;
+  if (d.agent === "intake") return `<ul>${(u.rondes || []).flatMap(r => r.vragen.map(v => `<li>Ronde ${r.nr}: ${esc(v.vraag)}${v.uitkomst ? ` <span class="klein">(${esc(v.uitkomst)})</span>` : ""}</li>`)).join("")}</ul>`;
+  return `<ul>${(u.checklist || []).filter(c => c.uitslag !== "VOLDAAN" && c.uitslag !== "NVT").map(c => `<li><b>${esc(c.uitslag)}</b>: ${esc(c.punt)}<br><span class="klein">${esc(c.bewijs)}</span></li>`).join("")}</ul>`;
+}
+function toonLeren(d) {
+  const t = d.telling || {};
+  const open = Object.values(t).reduce((s, x) => s + x.te_beoordelen, 0);
+  $("teller-leren").textContent = open || "";
+  $("tab-leren").innerHTML = `
+    <h1>Leren</h1>
+    <p class="sub">Elke run van een agent wordt anoniem bewaard (max. 3 jaar). Jij beoordeelt alleen de runs met MENS_NODIG of AFGEKEURD.
+      Goedgekeurde runs leren later van de nameting.</p>
+    <div class="raster">${Object.keys(AGENT_NAAM).map(a => { const x = t[a] || { totaal: 0, te_beoordelen: 0, beoordeeld: 0, branches: {} };
+      return `<div class="kaart tegel"><div class="getal">${x.totaal}</div><div class="lbl">${AGENT_NAAM[a]}<br>${x.te_beoordelen} te beoordelen · ${x.beoordeeld} beoordeeld<br>
+        <span class="klein">${Object.entries(x.branches).map(([b, n]) => `${esc(b)}: ${n}`).join(" · ") || "nog geen branches"}</span></div></div>`; }).join("")}</div>
+    <p><label><input type="checkbox" id="leren-alles" ${lerenAlles ? "checked" : ""}> Ook goedgekeurde en al beoordeelde runs tonen</label></p>
+    ${(d.dossiers || []).length ? "" : `<div class="kaart">Niets te beoordelen. 👍</div>`}
+    ${(d.dossiers || []).map(x => `<div class="kaart" data-dossier="${esc(x.id)}">
+      <h2 style="margin-top:0">${AGENT_NAAM[x.agent] || esc(x.agent)}: <span style="${x.uitkomst === "AFGEKEURD" ? "color:var(--rood)" : ""}">${esc(x.uitkomst)}</span></h2>
+      <p class="klein">${esc(x.sector.branche || "onbekende branche")} · ${esc(x.sector.plaats)} · versie ${esc(x.versie)} · ${esc(x.model)} · ${esc(x.gemaakt_op)}</p>
+      <p><b>Waarom:</b> ${esc(x.reden || "-")}</p>
+      ${dossierInhoud(x)}
+      ${x.oordeel_noah ? `<p>Jouw oordeel: <b>${esc(d.opties[x.oordeel_noah.oordeel])}</b>${x.oordeel_noah.reden ? ` (${esc(x.oordeel_noah.reden)})` : ""}</p>`
+        : x.oordeel_nodig ? `<p><b>Had de agent gelijk?</b></p>
+          <input class="leren-reden" placeholder="Korte reden (mag leeg). Geen namen van klanten." style="width:100%" maxlength="300">
+          <div style="margin-top:8px">${Object.entries(d.opties).map(([k, v]) => `<button class="leren-oordeel" data-oordeel="${k}" title="${esc(OORDEEL_UITLEG[k])}">${esc(v)}</button> `).join("")}</div>
+          <p class="klein">${Object.entries(OORDEEL_UITLEG).map(([k, v]) => `<b>${esc(d.opties[k])}</b>: ${esc(v)}`).join("<br>")}</p>` : ""}
+    </div>`).join("")}`;
+  $("leren-alles").onchange = (e) => { lerenAlles = e.target.checked; laadLeren(); };
+  document.querySelectorAll(".leren-oordeel").forEach(b => b.onclick = async () => {
+    const kaart = b.closest("[data-dossier]");
+    b.disabled = true;
+    try { await api("leren", { id: kaart.dataset.dossier, oordeel: b.dataset.oordeel, reden: kaart.querySelector(".leren-reden").value }); laadLeren(); }
+    catch (e) { alert(e.message); b.disabled = false; }
+  });
+}
+
 function uitloggen(melding) {
   opslag.wis("hq_token"); TOKEN = "";
   $("app").classList.add("verborgen"); $("inlogscherm").classList.remove("verborgen");
@@ -1215,6 +1272,7 @@ document.querySelectorAll("nav [data-tab]").forEach(b => b.addEventListener("cli
   if (location.hash.startsWith("#klant=")) history.pushState({}, "", location.pathname);
   document.querySelectorAll("nav [data-tab]").forEach(x => x.classList.toggle("actief", x === b));
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("verborgen", s.id !== "tab-" + b.dataset.tab));
+  if (b.dataset.tab === "leren") laadLeren();   // pas laden als je de tab opent (scheelt opslag-leesacties)
 }));
 start();
 </script>
