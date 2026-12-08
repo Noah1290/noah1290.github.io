@@ -1258,7 +1258,10 @@ let lerenAlles = false;
 async function laadLeren() {
   const vak = $("tab-leren");
   vak.innerHTML = `<h1>Leren</h1><p class="sub">Laden…</p>`;
-  try { toonLeren(await api("leren" + (lerenAlles ? "?alles=1" : ""))); }
+  try {
+    const [d, bank] = await Promise.all([api("leren" + (lerenAlles ? "?alles=1" : "")), api("voorbeeldbank").catch(() => null)]);
+    toonLeren(d); if (bank) toonBank(bank);
+  }
   catch (e) { vak.innerHTML = `<h1>Leren</h1><div class="melding rood">${esc(e.message)}</div>`; }
 }
 function dossierInhoud(d) {
@@ -1266,6 +1269,34 @@ function dossierInhoud(d) {
   if (d.agent === "pakket") return `<ul>${(u.onderdelen || []).filter(o => o.status !== "handmatig").map(o => `<li><b>${esc(o.titel)}</b> (${esc(o.status)})${o.tekst ? `<br><span class="klein">${esc(o.tekst.slice(0, 300))}${o.tekst.length > 300 ? "…" : ""}</span>` : ""}</li>`).join("")}</ul>`;
   if (d.agent === "intake") return `<ul>${(u.rondes || []).flatMap(r => r.vragen.map(v => `<li>Ronde ${r.nr}: ${esc(v.vraag)}${v.uitkomst ? ` <span class="klein">(${esc(v.uitkomst)})</span>` : ""}</li>`)).join("")}</ul>`;
   return `<ul>${(u.checklist || []).filter(c => c.uitslag !== "VOLDAAN" && c.uitslag !== "NVT").map(c => `<li><b>${esc(c.uitslag)}</b>: ${esc(c.punt)}<br><span class="klein">${esc(c.bewijs)}</span></li>`).join("")}</ul>`;
+}
+// Voorbeeldbank (v49): bewezen tekstblokken per branche; Noah keurt, schakelaar pas na advies.
+function toonBank(b) {
+  const s = b.stats, r = b.regels;
+  const wacht = b.items.filter(i => i.status === "wacht"), inGebruik = b.items.filter(i => i.status === "goedgekeurd");
+  const blok = (i, knoppen) => `<div class="kaart" style="margin:8px 0" data-bank="${esc(i.id)}">
+      <strong>${esc(i.kop || "Tekstblok")}</strong> <span class="klein">· ${esc(i.branche)} · ${i.voorlopig ? "voorlopig (4 weken)" : "definitief (12 weken)"}
+      ${i.nameting && i.nameting.voor ? ` · eerst ${i.nameting.voor.keer}/${i.nameting.voor.van}, daarna ${i.nameting.na.keer}/${i.nameting.na.van} keer genoemd` : ""}</span>
+      <p>${esc(i.tekst)}</p>${knoppen ? `<div class="rij"><button class="klein bank-besluit" data-besluit="goedkeuren">Mag in de voorbeeldbank</button>
+      <button class="licht klein bank-besluit" data-besluit="afwijzen">Niet gebruiken</button></div>` : ""}</div>`;
+  $("bankvak").innerHTML = `<h2>Voorbeeldbank <span class="klein">(bewezen tekstblokken voor de bouw-agent, max. ${r.max} per opdracht, alleen dezelfde branche)</span></h2>
+    <div class="kaart">
+      <p>${s.in_gebruik} in gebruik${Object.keys(b.per_branche).length ? ": " + Object.entries(b.per_branche).map(([k, n]) => `${esc(k)} ${n}`).join(" · ") : ""} · ${s.wacht} wachten op jou.</p>
+      <p class="klein">Jouw beoordelingen: ${s.beoordeeld}, waarvan ${s.goedgekeurd} goedgekeurd (${s.pct}%). Automatisch kan na ${r.advies_min} beoordelingen met minstens ${r.advies_pct}% goedgekeurd.</p>
+      ${s.advies_automatisch || b.automatisch ? `<p>${s.advies_automatisch && !b.automatisch ? "✅ <b>Advies: automatisch kan nu.</b> " : ""}
+        <label><input type="checkbox" id="bank-auto" style="width:auto;margin-right:6px" ${b.automatisch ? "checked" : ""}> Nieuwe bewezen teksten automatisch in de bank</label></p>` : ""}
+      ${!b.items.length ? `<p class="klein">De bank is nog leeg. Hij vult zich vanzelf zodra een nameting "vaker genoemd" laat zien.</p>` : ""}
+    </div>
+    ${wacht.length ? `<h3>Wacht op jou (${wacht.length})</h3>${wacht.map(i => blok(i, true)).join("")}` : ""}
+    ${inGebruik.length ? `<details><summary>In gebruik (${inGebruik.length})</summary>${inGebruik.map(i => blok(i, false)).join("")}</details>` : ""}`;
+  document.querySelectorAll(".bank-besluit").forEach(k => k.onclick = async () => {
+    k.disabled = true;
+    try { await api("voorbeeldbank", { id: k.closest("[data-bank]").dataset.bank, besluit: k.dataset.besluit }); laadLeren(); }
+    catch (e) { alert(e.message); k.disabled = false; }
+  });
+  if ($("bank-auto")) $("bank-auto").onchange = async (e) => {
+    try { await api("voorbeeldbank", { automatisch: e.target.checked }); laadLeren(); } catch (x) { alert(x.message); e.target.checked = !e.target.checked; }
+  };
 }
 function toonLeren(d) {
   const t = d.telling || {};
@@ -1278,6 +1309,8 @@ function toonLeren(d) {
     <div class="raster">${Object.keys(AGENT_NAAM).map(a => { const x = t[a] || { totaal: 0, te_beoordelen: 0, beoordeeld: 0, branches: {} };
       return `<div class="kaart tegel"><div class="getal">${x.totaal}</div><div class="lbl">${AGENT_NAAM[a]}<br>${x.te_beoordelen} te beoordelen · ${x.beoordeeld} beoordeeld<br>
         <span class="klein">${Object.entries(x.branches).map(([b, n]) => `${esc(b)}: ${n}`).join(" · ") || "nog geen branches"}</span></div></div>`; }).join("")}</div>
+    <div id="bankvak"></div>
+    <h2>Runs</h2>
     <p><label><input type="checkbox" id="leren-alles" style="width:auto;margin-right:6px" ${lerenAlles ? "checked" : ""}> Ook goedgekeurde en al beoordeelde runs tonen</label></p>
     ${(d.dossiers || []).length ? "" : `<div class="kaart">Niets te beoordelen. 👍</div>`}
     ${(d.dossiers || []).map(x => `<div class="kaart" data-dossier="${esc(x.id)}">
