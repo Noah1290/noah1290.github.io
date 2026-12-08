@@ -147,6 +147,7 @@
     <button data-tab="planning">🗓️ Planning</button>
     <button data-tab="aanvragen">📥 Aanvragen <span class="teller" id="teller-nieuw"></span></button>
     <button data-tab="afspraken">🤝 Afspraken</button>
+    <button data-tab="leads">📮 Leads <span class="teller" id="teller-leads"></span></button>
     <button data-tab="leren">🧠 Leren <span class="teller" id="teller-leren"></span></button>
     <button data-tab="sites">🔗 Sites &amp; tools</button>
     <button data-tab="instellingen">⚙️ Instellingen</button>
@@ -161,6 +162,7 @@
     <section id="tab-planning" class="verborgen"></section>
     <section id="tab-aanvragen" class="verborgen"></section>
     <section id="tab-afspraken" class="verborgen"></section>
+    <section id="tab-leads" class="verborgen"></section>
     <section id="tab-leren" class="verborgen"></section>
     <section id="tab-sites" class="verborgen"></section>
     <section id="tab-instellingen" class="verborgen"></section>
@@ -467,6 +469,8 @@ function kostenHtml() {
       ${balk(kosten.ai_vragen, "Live AI-vragen")}
       ${kosten.intake ? balk(kosten.intake, "Intake-vragenlijsten") : ""}
       ${kosten.nameting ? balk(kosten.nameting, "Nametingen (na 4 en 12 weken)") : ""}
+      ${kosten.prospect_ai ? balk(kosten.prospect_ai, "AI-vragen lead-agent (±4 cent)") : ""}
+      ${kosten.prospect ? balk(kosten.prospect, "Bedrijven onderzocht door de lead-agent") : ""}
       ${kosten.google ? balk(kosten.google, "Google-opzoekingen") : ""}
       ${kosten.browser ? (kosten.browser.gekoppeld ? balk(kosten.browser, "Browser-opnames (JavaScript-sites en screenshots)") : '<div class="klein" style="margin:6px 0">Browser nog niet gekoppeld in Cloudflare (binding BROWSER): geen screenshots en JavaScript-sites blijven "onbekend".</div>') : ""}
       <div class="klein" style="margin-top:6px">${esc(kosten.uitleg)}</div>
@@ -1285,6 +1289,126 @@ const OORDEEL_UITLEG = {
   weet_niet: "Je kunt het niet beoordelen. Ook prima: dan leert de agent van de nameting.",
 };
 let lerenAlles = false;
+
+// =====================================================================
+// LEADS (v51): lead-agent. KvK-lijst inlezen → kostenraming → Start → onderzoek (Cron) → pijplijn.
+// Websiteadressen tonen we als tekst, nooit als klikbare link (opgeslagen adres).
+// =====================================================================
+const STATUS_NAAM = { geselecteerd: "Geselecteerd", kaart_klaar: "Kaart klaar", goedgekeurd: "Goedgekeurd", verstuurd: "Verstuurd",
+  gescand: "Gescand", gesprek: "Gesprek", klant: "Klant", geen_interesse: "Geen interesse", afgemeld: "Afgemeld" };
+const BATCH_STATUS = { wacht_op_start: ["oranje", "Wacht op jouw Start"], bezig: ["groen", "Bezig"], gepauzeerd: ["grijs", "Gepauzeerd"], klaar: ["grijs", "Klaar"] };
+let leadsData = null;
+async function laadLeads() {
+  const vak = $("tab-leads");
+  if (!leadsData) vak.innerHTML = `<h1>Leads</h1><p class="sub">Laden…</p>`;
+  try { leadsData = await api("prospects"); toonLeads(leadsData); }
+  catch (e) { vak.innerHTML = `<h1>Leads</h1><div class="melding rood">${esc(e.message)}</div>`; }
+}
+/** CSV lezen als UTF-8; lukt dat niet (oude Excel-export), dan als Windows-1252. */
+async function leesBestand(bestand) {
+  const buf = await bestand.arrayBuffer();
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch { return new TextDecoder("windows-1252").decode(buf); }
+}
+function batchHtml(b, redenen) {
+  const [kleur, tekst] = BATCH_STATUS[b.status] || ["grijs", b.status];
+  const t = b.telling || {}, r = b.raming || {};
+  const filter = ["nmi", "stoplijst", "grootte", "grootte_onbekend", "sbi", "dubbel", "onvolledig"].filter(k => t[k]).map(k => `${esc(redenen[k] || k)}: ${t[k]}`).join(" · ");
+  const res = Object.entries(b.resultaat || {}).filter(([k, n]) => n && k !== "geselecteerd").map(([k, n]) => `${esc(redenen[k] || k)}: ${n}`).join(" · ");
+  const kanStart = ["wacht_op_start", "gepauzeerd"].includes(b.status);
+  return `<div class="kaart" data-batch="${esc(b.id)}">
+    <div class="rij"><strong>${esc(b.bestand || "KvK-lijst")}</strong><span class="label ${kleur}">${tekst}</span><span class="klein">ingelezen ${esc(b.op)}</span></div>
+    <p>${t.ingelezen} rijen → <b>${b.totaal} bedrijven over</b> om te onderzoeken.${filter ? `<br><span class="klein">Eruit vóór onderzoek: ${filter}</span>` : ""}</p>
+    <p class="klein">Kostenraming (bovengrens): <b>€${r.euro_max}</b> · ${r.plaatsen} plaatsen · max. ${r.ai_aanroepen_max} AI-vragen · ± ${r.dagen} ${r.dagen === 1 ? "dag" : "dagen"}.<br>${esc(r.uitleg || "")}</p>
+    ${b.status !== "wacht_op_start" ? `<p>Onderzocht: ${b.volgende} van ${b.totaal} · <b>${(b.resultaat || {}).geselecteerd || 0} geselecteerd</b> · ${b.kosten_ai || 0} AI-vragen gebruikt${res ? `<br><span class="klein">Afgevallen: ${res}</span>` : ""}</p>` : ""}
+    <div class="rij">
+      ${kanStart ? `<label class="klein">Scan-drempel <input type="number" min="10" max="100" value="${b.drempel}" class="lead-drempel" style="width:70px"></label>
+        <button class="klein lead-actie" data-actie="start">${b.status === "gepauzeerd" ? "Verder" : "Start (akkoord met de raming)"}</button>` : ""}
+      ${b.status === "bezig" ? `<button class="licht klein lead-actie" data-actie="stop">Pauzeren</button>` : ""}
+      ${b.afgevallen_aantal ? `<button class="licht klein lead-afgevallen">Afgevallen bekijken (${b.afgevallen_aantal})</button>` : ""}
+      <button class="licht klein lead-actie" data-actie="verwijder">Verwijderen</button>
+    </div><div class="lead-afgevallen-vak"></div></div>`;
+}
+function toonLeads(d) {
+  const t = d.telling || {};
+  $("teller-leads").textContent = d.batches.filter(b => b.status === "wacht_op_start").length || "";
+  const rijen = d.pijplijn.map(p => `<tr data-prospect="${esc(p.id)}" style="cursor:pointer">
+      <td>${esc(p.n || "")}</td><td>${esc(p.p || "")}</td><td><span class="label ${p.s === "klant" ? "groen" : p.s === "gescand" ? "oranje" : "grijs"}">${esc(STATUS_NAAM[p.s] || p.s)}</span></td>
+      <td>${p.sc ?? "?"}</td><td>${esc(p.g || "")}</td></tr>`).join("");
+  $("tab-leads").innerHTML = `
+    <h1>Leads</h1>
+    <p class="sub">De lead-agent zoekt in een KvK-lijst de bedrijven die AI níet noemt terwijl concurrenten wél genoemd worden. Hij benadert niemand: jij beslist.</p>
+    <div class="kaart">
+      <h2>KvK-lijst inlezen</h2>
+      <p class="klein">CSV met minstens: KvK-nummer, naam, plaats, SBI, werkzame personen en NMI (adres, postcode, rechtsvorm en website mogen erbij).
+        NMI en de stoplijst gaan altijd voor. Er gebeurt niets dat geld kost tot je op Start drukt.</p>
+      <div class="rij"><input type="file" id="lead-bestand" accept=".csv,text/csv" style="width:auto"><button id="lead-inlezen" class="klein">Inlezen</button></div>
+      <div id="lead-melding"></div>
+    </div>
+    ${d.batches.map(b => batchHtml(b, d.redenen)).join("")}
+    <h2>Pijplijn</h2>
+    <div class="kaart">
+      <p>${d.statussen.filter(s => s !== "afgemeld").map(s => `${esc(STATUS_NAAM[s])}: <b>${t[s] || 0}</b>`).join(" → ")}</p>
+      ${rijen ? `<table style="width:100%;border-collapse:collapse" class="lead-tabel"><thead><tr style="text-align:left"><th>Bedrijf</th><th>Plaats</th><th>Status</th><th>Scan</th><th>Gescand op</th></tr></thead><tbody>${rijen}</tbody></table>`
+        : `<p class="klein">Nog niemand geselecteerd.</p>`}
+      <div id="lead-detail"></div>
+    </div>
+    <h2>Stoplijst</h2>
+    <div class="kaart">
+      <p class="klein">Afgemeld voor post (bijv. telefonisch)? Zet het KvK-nummer op de stoplijst: het bedrijf wordt nooit meer benaderd en alles van dit bedrijf wordt weggehaald. We bewaren alleen een onleesbare code van het nummer. Nu op de lijst: ${d.stoplijst}.</p>
+      <div class="rij"><input id="stop-kvk" placeholder="KvK-nummer (8 cijfers)" style="width:200px"><button id="stop-knop" class="klein">Op stoplijst</button></div>
+    </div>`;
+  $("lead-inlezen").onclick = async () => {
+    const f = $("lead-bestand").files[0];
+    if (!f) { $("lead-melding").innerHTML = `<div class="melding oranje">Kies eerst een CSV-bestand.</div>`; return; }
+    $("lead-inlezen").disabled = true;
+    try { const u = await api("prospects", { actie: "inlezen", bestand: f.name, csv: await leesBestand(f) });
+      $("lead-melding").innerHTML = `<div class="melding groen">Ingelezen: ${u.batch.totaal} bedrijven om te onderzoeken. Bekijk de raming en druk op Start.</div>`; laadLeads(); }
+    catch (e) { $("lead-melding").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
+    finally { $("lead-inlezen").disabled = false; }
+  };
+  document.querySelectorAll(".lead-actie").forEach(k => k.onclick = async () => {
+    const vak = k.closest("[data-batch]"), actie = k.dataset.actie;
+    if (actie === "verwijder" && !confirm("Deze lijst en alles wat eruit kwam (ook geselecteerde bedrijven) verwijderen? Dit kan niet ongedaan worden.")) return;
+    const drempel = vak.querySelector(".lead-drempel");
+    k.disabled = true;
+    try { await api("prospects", { actie, batch: vak.dataset.batch, ...(actie === "start" && drempel ? { drempel: Number(drempel.value) } : {}) }); laadLeads(); }
+    catch (e) { alert(e.message); k.disabled = false; }
+  });
+  document.querySelectorAll(".lead-afgevallen").forEach(k => k.onclick = async () => {
+    const vak = k.closest("[data-batch]");
+    try { const { batch } = await api("prospects?batch=" + encodeURIComponent(vak.dataset.batch));
+      vak.querySelector(".lead-afgevallen-vak").innerHTML = `<details open><summary>Afgevallen</summary><ul>${(batch.afgevallen || []).map(a =>
+        `<li>${esc(a.n)} (${esc(a.p)}): <span class="klein">${esc(d.redenen[a.r] || a.r)}</span></li>`).join("")}</ul></details>`; }
+    catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll("[data-prospect]").forEach(tr => tr.onclick = () => toonProspect(tr.dataset.prospect, d));
+  $("stop-knop").onclick = async () => {
+    try { const u = await api("prospects", { actie: "stoplijst", kvk: $("stop-kvk").value }); alert(`Op de stoplijst. ${u.verwijderd ? u.verwijderd + " bedrijf weggehaald." : ""}`); laadLeads(); }
+    catch (e) { alert(e.message); }
+  };
+}
+async function toonProspect(id, d) {
+  const vak = $("lead-detail");
+  vak.innerHTML = `<p class="klein">Laden…</p>`;
+  try {
+    const { prospect: p } = await api("prospects?id=" + encodeURIComponent(id));
+    const per = Object.entries(p.ai.per || {}).map(([ai, x]) => `${ai === "chatgpt" ? "ChatGPT" : ai === "claude" ? "Claude" : esc(ai)}: ${x.genoemd} van ${x.van} keer genoemd, ${x.anderen} andere bedrijven`).join(" · ");
+    vak.innerHTML = `<div class="kaart" style="margin-top:12px">
+      <h3>${esc(p.naam)} <span class="klein">· ${esc(p.plaats)} · KvK ${esc(p.kvk)} · variant ${esc(p.variant)}</span></h3>
+      <p>Website: <code>${esc(p.website)}</code> <span class="klein">(gevonden via ${esc(p.website_via)}, bewijs: ${esc(p.website_bewijs)})</span></p>
+      <p>Vraag: “${esc(p.vraag)}” <span class="klein">(gemeten ${esc(p.gemeten_op)})</span><br>${per}</p>
+      <p>Wél genoemd: ${p.ai.concurrenten.map(c => `${esc(c.naam)} <span class="klein">(${c.keer}×, ${esc(c.door.join(" en "))})</span>`).join(", ")}</p>
+      <p>Kop op de kaart: <b>${p.kop === "chatgpt" ? "ChatGPT raadt …" : "AI-assistenten zoals ChatGPT …"}</b></p>
+      <p>Scan: <b>${p.scan.score}</b>/100 <span class="klein">(${esc(p.scan.gecontroleerd_op)})</span>${p.scan.zwak.length ? `<br><span class="klein">Zwak: ${p.scan.zwak.map(esc).join(", ")}</span>` : ""}</p>
+      <div class="rij"><label class="klein">Status zelf zetten:</label>
+        <select id="prospect-status" style="width:auto">${d.handmatig.map(s => `<option value="${s}" ${s === p.status ? "selected" : ""}>${esc(STATUS_NAAM[s])}</option>`).join("")}</select>
+        <button class="klein" id="prospect-opslaan">Opslaan</button></div>
+      <p class="klein">Geschiedenis: ${(p.geschiedenis || []).map(g => `${esc(STATUS_NAAM[g.status] || g.status)} (${esc(g.op)})`).join(" → ")}</p></div>`;
+    $("prospect-opslaan").onclick = async () => {
+      try { await api("prospects", { actie: "status", id, status: $("prospect-status").value }); laadLeads(); } catch (e) { alert(e.message); }
+    };
+  } catch (e) { vak.innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
+}
 async function laadLeren() {
   const vak = $("tab-leren");
   vak.innerHTML = `<h1>Leren</h1><p class="sub">Laden…</p>`;
@@ -1393,7 +1517,8 @@ document.querySelectorAll("nav [data-tab]").forEach(b => b.addEventListener("cli
   if (location.hash.startsWith("#klant=")) history.pushState({}, "", location.pathname);
   document.querySelectorAll("nav [data-tab]").forEach(x => x.classList.toggle("actief", x === b));
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("verborgen", s.id !== "tab-" + b.dataset.tab));
-  if (b.dataset.tab === "leren") laadLeren();   // pas laden als je de tab opent (scheelt opslag-leesacties)
+  if (b.dataset.tab === "leren") laadLeren();
+  if (b.dataset.tab === "leads") laadLeads();   // pas laden als je de tab opent (scheelt opslag-leesacties)
 }));
 start();
 </script>
