@@ -115,12 +115,26 @@
     /* Inloggen */
     .inlog { max-width: 420px; margin: 12vh auto; }
 
+    /* Telefoon: menu zit achter een knop (☰) en schuift van links in beeld. */
+    .mobielbalk, .menuachter { display: none; }
     @media (max-width: 860px) {
-      .app { grid-template-columns: 1fr; }
-      nav { position: static; height: auto; display: flex; flex-wrap: wrap; gap: 4px; }
-      nav .logo { width: 100%; padding-bottom: 8px; }
-      nav button { width: auto; }
-      nav .onder { position: static; width: 100%; }
+      .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }   /* minmax(0,…): brede inhoud duwt de pagina niet breder dan het scherm */
+      main { min-width: 0; }
+      table { display: block; overflow-x: auto; }   /* brede tabellen: zijwaarts schuiven binnen de tabel, niet de hele pagina */
+      .mobielbalk { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 20;
+                    background: var(--donker); color: var(--wit); padding: 10px 14px; }
+      .mobielbalk .logo { font-weight: 800; }
+      .mobielbalk .logo span { color: #8ee0c0; }
+      .mobielbalk #huidigtab { margin-left: auto; color: #c7cdd8; font-size: 0.9rem; }
+      #menuknop { background: transparent; color: var(--wit); font-size: 1.5rem; line-height: 1; padding: 4px 8px; position: relative; }
+      #menuknop .stip { position: absolute; top: 0; right: 0; background: var(--accent); color: var(--wit); border-radius: 999px;
+                        font-size: 0.65rem; padding: 0 5px; }
+      #menuknop .stip:empty { display: none; }
+      nav { position: fixed; top: 0; left: 0; bottom: 0; width: 260px; max-width: 80vw; height: 100%; overflow-y: auto;
+            z-index: 60; transform: translateX(-100%); transition: transform 0.2s ease; }
+      nav.open { transform: none; box-shadow: 4px 0 20px rgba(0,0,0,0.3); }
+      nav .onder { position: static; margin-top: 18px; }
+      .menuachter.open { display: block; position: fixed; inset: 0; background: rgba(0,0,0,0.4); z-index: 50; }
       .agenda { grid-template-columns: 1fr; }
       main { padding: 16px; }
     }
@@ -143,7 +157,13 @@
 </div>
 
 <div id="app" class="app verborgen">
-  <nav>
+  <div class="mobielbalk">
+    <button id="menuknop" aria-label="Menu openen" aria-expanded="false">☰<span class="stip" id="menustip"></span></button>
+    <div class="logo">Ondrix <span>HQ</span></div>
+    <span id="huidigtab">☀️ Vandaag</span>
+  </div>
+  <div id="menuachter" class="menuachter"></div>
+  <nav id="menu">
     <div class="logo">Ondrix <span>HQ</span></div>
     <button data-tab="vandaag" class="actief">☀️ Vandaag</button>
     <button data-tab="planning">🗓️ Planning</button>
@@ -1624,7 +1644,22 @@ document.querySelectorAll("nav [data-tab]").forEach(b => b.addEventListener("cli
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("verborgen", s.id !== "tab-" + b.dataset.tab));
   if (b.dataset.tab === "leren") laadLeren();
   if (b.dataset.tab === "leads") laadLeads();   // pas laden als je de tab opent (scheelt opslag-leesacties)
+  $("huidigtab").textContent = b.firstChild.textContent.trim();
+  menuDicht();
 }));
+
+// Telefoon: menu openen en sluiten met de knop ☰, door ernaast te tikken of met Escape.
+function menuDicht() { $("menu").classList.remove("open"); $("menuachter").classList.remove("open"); $("menuknop").setAttribute("aria-expanded", "false"); }
+$("menuknop").onclick = () => {
+  const open = !$("menu").classList.contains("open");
+  $("menu").classList.toggle("open", open); $("menuachter").classList.toggle("open", open);
+  $("menuknop").setAttribute("aria-expanded", String(open));
+};
+$("menuachter").onclick = menuDicht;
+document.addEventListener("keydown", e => { if (e.key === "Escape") menuDicht(); });
+// Het rode bolletje op de menuknop: aantal nieuwe aanvragen (zelfde getal als in het menu).
+new MutationObserver(() => { $("menustip").textContent = $("teller-nieuw").textContent; })
+  .observe($("teller-nieuw"), { childList: true, characterData: true, subtree: true });
 start();
 </script>
 </body>
