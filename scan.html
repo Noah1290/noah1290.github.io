@@ -147,13 +147,13 @@
     <div class="container">
       <span class="label">Gratis · 15 seconden · Geen account nodig</span>
       <h1>Kan AI jouw website lezen?</h1>
-      <p class="sub">Steeds meer klanten vragen ChatGPT of Google Gemini om "een goede kapper in de buurt". Die AI-assistenten kunnen jou alleen aanbevelen als ze je website goed kunnen lezen. Deze scan controleert hoe goed dat lukt, en vraagt live aan AI of jouw bedrijf wordt aangeraden.</p>
+      <p class="sub">Steeds meer klanten vragen ChatGPT of Claude om "een goede kapper in de buurt". Hoe beter zo'n AI-assistent je website kan lezen, hoe groter de kans dat jouw bedrijf genoemd wordt. Deze scan controleert hoe goed AI je website kan lezen, en kijkt met een live AI-check of jouw bedrijf genoemd wordt.</p>
 
       <form class="scanform" id="scanform">
         <input type="text" id="website" placeholder="jouwbedrijf.nl" autocomplete="url" inputmode="url" required>
         <button type="submit" id="scanknop">Scan mijn website</button>
         <!-- Alleen zichtbaar als Cloudflare twijfelt; anders merkt de bezoeker er niets van. -->
-        <div class="cf-turnstile" data-sitekey="0x4AAAAAAGimCcSrobtvT-MN" data-appearance="interaction-only" data-language="nl" style="flex-basis:100%"></div>
+        <div class="cf-turnstile" data-sitekey="0x4AAAAAAGimCcSrobtvT-MN" data-appearance="interaction-only" data-language="nl" data-callback="mensKlaar" data-expired-callback="mensVerlopen" data-error-callback="mensVerlopen" style="flex-basis:100%"></div>
       </form>
       <p class="klein">We lezen alleen openbare pagina's van je website (je homepage en een paar belangrijke pagina's), net zoals een zoekmachine dat doet.</p>
     </div>
@@ -164,8 +164,8 @@
   <section class="container" style="padding-bottom:56px">
     <div class="kaart uitleg">
       <h3>Wat controleert de scan wel en niet?</h3>
-      <p><strong>De websitescan</strong> controleert in zo'n 20 punten of AI-assistenten en zoekmachines je website goed kunnen vinden, lezen, begrijpen en aan je plaats kunnen koppelen. We kijken daarbij naar je homepage, je contactpagina en je diensten- of prijzenpagina. Kon iets niet betrouwbaar gecontroleerd worden, dan telt het niet mee in je score.</p>
-      <p style="margin-top:8px"><strong>De AI-check</strong> stelt AI-assistenten live de vraag die je klanten ook stellen, met zoeken op internet aan. Welke AI's zijn gevraagd, zie je bij de uitkomst. Je ziet of je bedrijf genoemd wordt en welke bedrijven wel. AI-antwoorden verschillen per keer en per persoon, dus het is een momentopname.</p>
+      <p><strong>De websitescan</strong> controleert in zo'n 20 punten of AI-assistenten zoals ChatGPT en zoekmachines je website goed kunnen vinden, lezen, begrijpen en aan je plaats kunnen koppelen. We kijken daarbij naar je homepage, je contactpagina en je diensten- of prijzenpagina. Als we iets niet betrouwbaar kunnen controleren, telt het niet mee in je score.</p>
+      <p style="margin-top:8px"><strong>De AI-check</strong> stelt AI-assistenten live de vraag die je klanten ook stellen, met zoeken op internet aan. Welke AI-assistenten we gebruikt hebben, zie je bij de uitkomst. Je ziet of je bedrijf genoemd wordt en welke bedrijven er wel genoemd worden. AI-antwoorden verschillen per keer en per persoon, dus het is een momentopname.</p>
     </div>
   </section>
 
@@ -204,13 +204,35 @@
     // "Ben je een mens?": de eerste keer sturen we het Turnstile-bewijs mee. De worker geeft dan een pas
     // die een uur geldt voor scan, AI-check en aanvraag, zodat de bezoeker niet steeds opnieuw gecontroleerd wordt.
     let mensPas = "";
-    async function naarWorker(pad, body) {
+    // v53: Turnstile meldt zelf wanneer het bewijs klaar is (data-callback). Zolang het er niet is,
+    // wachten we (max. 30 s) in plaats van meteen de worker te vragen en een foutmelding te tonen.
+    let mensBewijs = "", turnstileOntbreekt = false;
+    window.mensKlaar = (t) => { mensBewijs = t || ""; };
+    window.mensVerlopen = () => { mensBewijs = ""; };
+    function huidigBewijs() {
+      return mensBewijs || (window.turnstile && turnstile.getResponse ? (turnstile.getResponse() || "") : "");
+    }
+    async function wachtOpBewijs(bijWachten) {
+      if (!document.querySelector(".cf-turnstile")) return "";
+      const start = Date.now();
+      let gemeld = false;
+      while (Date.now() - start < 30000) {
+        const t = huidigBewijs();
+        if (t) return t;
+        // Laadt het Turnstile-script helemaal niet (bijv. door een blokkeerder)? Dan niet blijven wachten.
+        if (turnstileOntbreekt || (!window.turnstile && Date.now() - start > 5000)) { turnstileOntbreekt = true; return ""; }
+        if (!gemeld && bijWachten) { bijWachten(); gemeld = true; }
+        await new Promise(r => setTimeout(r, 250));
+      }
+      return "";
+    }
+    async function naarWorker(pad, body, bijWachten) {
       const koppen = { "Content-Type": "application/json" };
       let metBewijs = false;
       if (mensPas) koppen["X-Mens-Pas"] = mensPas;
-      else if (window.turnstile) {
-        const bewijs = turnstile.getResponse();
-        if (bewijs) { koppen["X-Mens-Token"] = bewijs; metBewijs = true; }
+      else {
+        const bewijs = await wachtOpBewijs(bijWachten);
+        if (bewijs) { koppen["X-Mens-Token"] = bewijs; metBewijs = true; mensBewijs = ""; }
       }
       const r = await fetch(WORKER_URL + pad, { method: "POST", headers: koppen, body: JSON.stringify(body) });
       const pas = r.headers.get("X-Mens-Pas");
@@ -228,9 +250,17 @@
       if (!website) return;
       const knop = document.getElementById("scanknop");
       knop.disabled = true;
-      vak.innerHTML = `<div class="kaart laden"><div class="draai"></div>Bezig met scannen van ${esc(website)}… dit duurt meestal 5 tot 15 seconden.</div>`;
+      const knopTekst = knop.textContent;
       try {
+        // Eerst (zo nodig) wachten op de bot-check; pas daarna "bezig met scannen" tonen.
+        if (!mensPas) await wachtOpBewijs(() => {
+          knop.textContent = "Even geduld…";
+          vak.innerHTML = `<div class="melding info" id="menswacht">Even geduld: we controleren eerst of je een mens bent. Zie je bovenaan het vakje <strong>"Ik ben geen robot"</strong>? Vink het dan aan, dan start de scan vanzelf.</div>`;
+        });
+        knop.textContent = knopTekst;
+        vak.innerHTML = `<div class="kaart laden"><div class="draai"></div>Bezig met scannen van ${esc(website)}… dit duurt meestal 5 tot 15 seconden.</div>`;
         const { r, data } = await naarWorker("/scan", { website });
+        if (data.mens_nodig) throw new Error('We konden niet controleren of je een mens bent. Vink bovenaan "Ik ben geen robot" aan en druk daarna opnieuw op "Scan mijn website".');
         if (!r.ok) throw new Error(data.fout || "De scan lukte niet.");
         laatsteScan = data;
         toonResultaat(data);
@@ -238,6 +268,7 @@
         vak.innerHTML = `<div class="melding fout">${esc(err.message || "De scan lukte niet. Probeer het zo nog eens.")}</div>`;
       } finally {
         knop.disabled = false;
+        knop.textContent = knopTekst;
       }
     });
 
