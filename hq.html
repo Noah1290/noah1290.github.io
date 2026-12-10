@@ -960,6 +960,9 @@ window.openLead = function (id) {
     <h2>Controle-agent <span class="klein">(keurt de oplevering)</span></h2>
     <div id="controlevak"><p class="klein">Laden…</p></div>
 
+    <h2>Handmatig aanleveren <span class="klein">(als een agent iets niet kan)</span></h2>
+    <div id="handmatigvak"><p class="klein">Laden…</p></div>
+
     <h2>Nameting <span class="klein">(na 4 en 12 weken: wordt de klant vaker genoemd?)</span></h2>
     <div id="nametingvak"><p class="klein">Laden…</p></div>
 
@@ -982,6 +985,7 @@ window.openLead = function (id) {
   laadIntake(id);
   laadControle(id);
   laadNameting(id);
+  laadHandmatig(id);
   const toonMail = (k) => {
     const x = m[k];
     $("mailvak").innerHTML = `<p class="klein">Onderwerp: <strong>${esc(x.onderwerp)}</strong></p><pre>${esc(x.tekst)}</pre>
@@ -1019,6 +1023,7 @@ window.maakPakket = async function (id) {
   const knop = $("pakketknop"); if (knop) { knop.disabled = true; knop.textContent = "Bouw-agent is bezig (±20 sec)…"; }
   try { const d = await api("pakket", { id }); toonPakket(id, d.pakket); }
   catch (e) { $("pakketvak").innerHTML = `<div class="melding rood">${esc(e.message)}</div><button id="pakketknop" onclick="maakPakket('${id}')">Opnieuw proberen</button>`; }
+  laadHandmatig(id);   // v55: kon de bouw-agent iets niet, dan staat dat nu bij 'Handmatig aanleveren'
 };
 
 function toonPakket(id, p) {
@@ -1197,9 +1202,78 @@ async function laadControle(id) {
 
 window.startControle = async function (id) {
   const knop = $("controleknop"); if (knop) { knop.disabled = true; knop.textContent = "Controle-agent is bezig: herscan en keuring (±1 minuut)…"; }
-  try { await api("controle", { id }); await laadControle(id); }
+  try { await api("controle", { id }); await laadControle(id); laadHandmatig(id); }
   catch (e) { $("controlevak").insertAdjacentHTML("afterbegin", `<div class="melding rood">${esc(e.message)}</div>`); if (knop) { knop.disabled = false; knop.textContent = "Opnieuw controleren"; } }
 };
+
+// ───────── Handmatig aanleveren (v55) ─────────
+// Wat een agent niet kon, staat hier met wat jij kunt doen. Jij levert aan (tekst van een pagina, eigen screenshots);
+// de agent gebruikt het alleen waar hij het zelf niet kon. Alles krijgt het label "door Noah aangeleverd" met datum.
+const HAND_BEELDEN = [["voor", "desktop", "Vóór · computer"], ["voor", "mobiel", "Vóór · telefoon"], ["na", "desktop", "Na · computer"], ["na", "mobiel", "Na · telefoon"]];
+async function laadHandmatig(id) {
+  const vak = $("handmatigvak"); if (!vak) return;
+  try {
+    const e = encodeURIComponent(id);
+    const [hd, pk, cs] = await Promise.all([api("handmatig", { id, actie: "lees" }), api("pakket?id=" + e).catch(() => ({})), api("controle?id=" + e).catch(() => ({}))]);
+    toonHandmatig(id, hd.handmatig, pk.pakket, (cs.controles || [])[0], hd.handwerk_pakket);
+  } catch (err) { vak.innerHTML = `<div class="melding rood">${esc(err.message)}</div>`; }
+}
+function toonHandmatig(id, h, pakket, controle, handwerkPakket) {
+  const vak = $("handmatigvak"); if (!vak) return;
+  const items = [...((handwerkPakket ? handwerkPakket.items : pakket && pakket.handwerk) || []).map(i => ({ ...i, agent: "Bouw-agent" })),
+                 ...((controle && controle.handwerk) || []).map(i => ({ ...i, agent: "Controle-agent" }))];
+  const pag = h.paginas || [], bld = h.beelden || {};
+  vak.innerHTML = `
+    ${items.length ? `<div class="melding oranje"><strong>Dit konden de agents niet zelf:</strong><ul style="margin:6px 0 0 18px">${items.map(i =>
+      `<li><b>${esc(i.agent)}:</b> ${esc(i.wat)}<br><span class="klein">→ ${esc(i.actie)}</span></li>`).join("")}</ul></div>`
+      : `<p class="klein">De agents konden bij de laatste run alles zelf. Je hoeft niets aan te leveren.</p>`}
+    <div class="kaart" style="margin-top:10px">
+      <strong>Tekst van een pagina plakken</strong>
+      <p class="klein">Open de pagina in Safari, klik ergens op de pagina, druk Cmd+A en Cmd+C en plak hieronder. Paginabron (HTML) mag ook: dan kan de controle meer nakijken.</p>
+      <input id="handUrl" placeholder="Adres van de pagina (leeg = homepage), bv. /over-ons" style="width:100%;margin:6px 0">
+      <textarea id="handTekst" rows="6" style="width:100%" placeholder="Plak hier de tekst van de pagina…"></textarea>
+      <div class="rij" style="margin-top:6px"><button class="klein" id="handOpslaan">Opslaan</button><span class="klein" id="handMelding"></span></div>
+      ${pag.length ? `<table style="margin-top:10px">${pag.map(p => `<tr><td>${esc(p.pad || "/")}</td><td class="klein">${p.woorden} woorden${p.html ? " · paginabron" : ""} · door Noah aangeleverd ${esc(p.datum)}</td>
+        <td><button class="licht klein" data-handwis="${esc(p.url || "")}">Verwijderen</button></td></tr>`).join("")}</table>` : ""}
+    </div>
+    <div class="kaart">
+      <strong>Eigen screenshots</strong>
+      <p class="klein">Voor sites die onze browser tegenhouden. Maak ze zelf (cookies weggeklikt). Het dashboard verkleint ze vóór het uploaden. "Na" telt alleen als je hem ná het pakket uploadt.</p>
+      <div class="raster" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">${HAND_BEELDEN.map(([s, a, label]) => {
+        const datum = bld[s] && bld[s][a];
+        return `<div><div class="klein"><b>${label}</b>${datum ? ` · ${esc(datum)}` : ""}</div>
+          ${datum ? `<img data-handbeeld="hand-${s}-${a}" alt="${label}" style="display:none;max-width:100%;max-height:160px;border:1px solid var(--rand);border-radius:6px;margin:4px 0">` : ""}
+          <input type="file" accept="image/png,image/jpeg,image/webp" data-handupload="${s}|${a}" style="max-width:100%">
+          ${datum ? `<button class="licht klein" data-handbeeldwis="${s}|${a}">Verwijderen</button>` : ""}</div>`; }).join("")}</div>
+    </div>`;
+  const opnieuw = (d) => toonHandmatig(id, d.handmatig, pakket, controle, d.handwerk_pakket);
+  $("handOpslaan").onclick = async () => {
+    $("handOpslaan").disabled = true;
+    try { opnieuw(await api("handmatig", { id, actie: "tekst", url: $("handUrl").value, tekst: $("handTekst").value })); }
+    catch (e) { $("handMelding").textContent = e.message; $("handOpslaan").disabled = false; }
+  };
+  vak.querySelectorAll("[data-handwis]").forEach(b => b.onclick = async () => { b.disabled = true; opnieuw(await api("handmatig", { id, actie: "wis_tekst", url: b.dataset.handwis })); });
+  vak.querySelectorAll("[data-handbeeldwis]").forEach(b => b.onclick = async () => { const [soort, apparaat] = b.dataset.handbeeldwis.split("|"); b.disabled = true; opnieuw(await api("handmatig", { id, actie: "wis_beeld", soort, apparaat })); });
+  vak.querySelectorAll("[data-handupload]").forEach(inp => inp.onchange = async () => {
+    const [soort, apparaat] = inp.dataset.handupload.split("|");
+    const f = inp.files && inp.files[0]; if (!f) return;
+    inp.disabled = true;
+    try { opnieuw(await api("handmatig", { id, actie: "beeld", soort, apparaat, beeld: await verkleinBeeld(f) })); }
+    catch (e) { alert(e.message); inp.disabled = false; }
+  });
+  for (const img of vak.querySelectorAll("img[data-handbeeld]")) {
+    fetch(`${WORKER_URL}/api/beeld?id=${encodeURIComponent(id)}&naam=${img.dataset.handbeeld}`, { headers: { Authorization: "Bearer " + TOKEN } })
+      .then(r => r.ok ? r.blob() : null).then(b => { if (b) { img.src = URL.createObjectURL(b); img.style.display = "block"; } }).catch(() => {});
+  }
+}
+/** Screenshot verkleinen in de browser: max. 1400 pixels breed, JPEG. Een telefoonscreenshot wordt zo ± 200–500 kB. */
+async function verkleinBeeld(bestand) {
+  const bm = await createImageBitmap(bestand);
+  const schaal = Math.min(1, 1400 / bm.width), hoogte = Math.min(Math.round(bm.height * schaal), 8000);
+  const c = document.createElement("canvas"); c.width = Math.round(bm.width * schaal); c.height = hoogte;
+  c.getContext("2d").drawImage(bm, 0, 0, c.width, Math.round(bm.height * schaal));
+  return c.toDataURL("image/jpeg", 0.8);
+}
 
 /** Screenshots ophalen met het token (een gewone <img src> kan geen token meesturen). */
 async function laadBeelden(id) {
@@ -1558,8 +1632,11 @@ async function laadLeren() {
   const vak = $("tab-leren");
   vak.innerHTML = `<h1>Leren</h1><p class="sub">Laden…</p>`;
   try {
-    const [d, bank] = await Promise.all([api("leren" + (lerenAlles ? "?alles=1" : "")), api("voorbeeldbank").catch(() => null)]);
-    toonLeren(d); if (bank) toonBank(bank);
+    const [d, bank, hw] = await Promise.all([api("leren" + (lerenAlles ? "?alles=1" : "")), api("voorbeeldbank").catch(() => null), api("handmatig", { actie: "stats" }).catch(() => null)]);
+    toonLeren(d);
+    // Elk onderdeel apart: gaat er één mis, dan zie je de andere toch.
+    try { if (bank) toonBank(bank); } catch (e) { $("tab-leren").insertAdjacentHTML("beforeend", `<div class="melding rood">Voorbeeldbank: ${esc(e.message)}</div>`); }
+    try { if (hw) toonHandwerkStats(hw); } catch (e) { $("tab-leren").insertAdjacentHTML("beforeend", `<div class="melding rood">Wat de agents nog niet kunnen: ${esc(e.message)}</div>`); }
   }
   catch (e) { vak.innerHTML = `<h1>Leren</h1><div class="melding rood">${esc(e.message)}</div>`; }
 }
@@ -1596,6 +1673,19 @@ function toonBank(b) {
   if ($("bank-auto")) $("bank-auto").onchange = async (e) => {
     try { await api("voorbeeldbank", { automatisch: e.target.checked }); laadLeren(); } catch (x) { alert(x.message); e.target.checked = !e.target.checked; }
   };
+}
+// v55: "Wat de agents nog niet kunnen": per oorzaak hoe vaak, de laatste keer, of jouw handwerk hielp, en een voorstel.
+function toonHandwerkStats(hw) {
+  const st = hw.stats || {}, oz = hw.oorzaken || {};
+  const rijen = Object.entries(st).filter(([c]) => oz[c]).sort((a, b) => (b[1].sinds_afgehandeld || 0) - (a[1].sinds_afgehandeld || 0));
+  const html = `<div class="kaart" id="handwerkstats"><h2 style="margin-top:0">Wat de agents nog niet kunnen</h2>
+    <p class="klein">Elke keer dat een agent iets niet kon en het aan jou overliet, telt de code de oorzaak (anoniem). Komt iets ${hw.drempel}× voor, dan krijg je een melding met een voorstel. Bespreek het met Claude Code; zet het daarna op 'Opgelost'.</p>
+    ${rijen.length ? `<table>${rijen.map(([c, x]) => `<tr><td><b>${esc(oz[c].label)}</b><div class="klein">Voorstel: ${esc(oz[c].oplossing)}</div></td>
+      <td class="klein">${x.sinds_afgehandeld || 0}× sinds ${x.afgehandeld_op ? "opgelost " + esc(x.afgehandeld_op) : "het begin"} (totaal ${x.aantal}) · laatst ${esc(x.laatste || "")}${x.opgelost_met_handwerk ? ` · ${x.opgelost_met_handwerk}× opgelost met jouw handwerk` : ""}</td>
+      <td>${(x.sinds_afgehandeld || 0) >= hw.drempel ? `<span class="label oranje">terugkerend</span> ` : ""}${x.sinds_afgehandeld ? `<button class="licht klein" data-hwklaar="${esc(c)}">Opgelost</button>` : ""}</td></tr>`).join("")}</table>`
+      : `<p class="klein">Nog niets: de agents konden tot nu toe alles zelf.</p>`}</div>`;
+  const oud = $("handwerkstats"); if (oud) oud.outerHTML = html; else $("tab-leren").insertAdjacentHTML("beforeend", html);
+  document.querySelectorAll("[data-hwklaar]").forEach(b => b.onclick = async () => { b.disabled = true; toonHandwerkStats(await api("handmatig", { actie: "afgehandeld", code: b.dataset.hwklaar })); });
 }
 function toonLeren(d) {
   const t = d.telling || {};
