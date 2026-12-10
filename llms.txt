@@ -1,8 +1,8 @@
-# Noah Bruinsma
+# Ondrix
 
-> Noah Bruinsma bouwt overzichtelijke dashboards voor kleine bedrijven die nu werken met Excel, WhatsApp en papieren planningen.
+> Ondrix bouwt overzichtelijke dashboards voor kleine bedrijven die nu werken met Excel, WhatsApp en papieren planningen.
 
-Noah Bruinsma is een softwarebedrijf, voor mkb-bedrijven met 1 tot 25 medewerkers.
+Ondrix is een softwarebedrijf van Noah Bruinsma, voor mkb-bedrijven met 1 tot 25 medewerkers.
 
 ## Diensten
 

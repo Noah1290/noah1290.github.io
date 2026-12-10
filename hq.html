@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
-  <title>Noah HQ</title>
+  <title>Ondrix HQ</title>
   <style>
     /* Zelfde kleuren als de rest van je site */
     :root {
@@ -131,7 +131,7 @@
 <!-- Inloggen: alleen jij kent het ADMIN_TOKEN -->
 <div id="inlogscherm" class="inlog verborgen">
   <div class="kaart">
-    <h1>Noah <span style="color:var(--accent)">HQ</span></h1>
+    <h1>Ondrix <span style="color:var(--accent)">HQ</span></h1>
     <p class="sub">Vul je ADMIN_TOKEN in (het wachtwoord uit je Cloudflare-instellingen). Zonder vinkje onthoudt alleen dit tabblad het; sluit je het, dan log je opnieuw in.</p>
     <form id="inlogform" class="rij">
       <input type="password" id="tokenveld" placeholder="ADMIN_TOKEN" required>
@@ -144,7 +144,7 @@
 
 <div id="app" class="app verborgen">
   <nav>
-    <div class="logo">Noah <span>HQ</span></div>
+    <div class="logo">Ondrix <span>HQ</span></div>
     <button data-tab="vandaag" class="actief">☀️ Vandaag</button>
     <button data-tab="planning">🗓️ Planning</button>
     <button data-tab="aanvragen">📥 Aanvragen <span class="teller" id="teller-nieuw"></span></button>
@@ -412,7 +412,7 @@ function mails(l) {
   const offerteRegels = o.regels.map(x => `- ${x.naam}: ${euro(x.prijs)}`).join("\n") +
     (o.korting ? `\n- Pakketkorting (${inst.korting}%): -${euro(o.korting)}` : "") + `\n\nTotaal: ${euro(o.prijs)} excl. btw, eenmalig.`;
   const lever = eerstMogelijkeOplevering(geschatteMinuten(l));
-  const ondertekening = "\n\nGroet,\nNoah Bruinsma";
+  const ondertekening = "\n\nGroet,\nNoah Bruinsma\nOndrix";
   // Eerste zin van de AI-check ("Claude noemt je bij 0 van de 3 vragen."), als die er is.
   const aiZin = ((l.ai || "").match(/^[^.]*\d+ van de \d+[^.]*\./) || [""])[0].replace(/vragen\.$/, "klantvragen die ik stelde.").replace(/\((\d+) vragen?, elk/, "($1 klantvragen, elk");
   const gZin = googleMailZin(l.google);
@@ -1249,7 +1249,7 @@ window.ics = function (id) {
   const [j, m, d] = a.datum.split("-"), [u, mi] = a.tijd.split(":");
   const start = new Date(j, m - 1, d, u, mi), eind = new Date(start.getTime() + (parseInt(a.duur) || 30) * 60000);
   const f = (x) => x.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
-  const inhoud = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Noah HQ//NL", "BEGIN:VEVENT", `UID:${a.id}@noah-hq`,
+  const inhoud = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Ondrix HQ//NL", "BEGIN:VEVENT", `UID:${a.id}@noah-hq`,
     `DTSTAMP:${f(new Date())}`, `DTSTART:${f(start)}`, `DTEND:${f(eind)}`, `SUMMARY:${a.titel}${a.met ? " – " + a.met : ""}`,
     "END:VEVENT", "END:VCALENDAR"].join("\r\n");
   const link = document.createElement("a");
