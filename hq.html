@@ -135,6 +135,26 @@
       nav.open { transform: none; box-shadow: 4px 0 20px rgba(0,0,0,0.3); }
       nav .onder { position: static; margin-top: 18px; }
       .menuachter.open { display: block; position: fixed; inset: 0; background: rgba(0,0,0,0.4); z-index: 50; }
+      /* Compact op de telefoon: kleinere marges en letters, blokken inklapbaar (kop aantikken). */
+      main { padding: 12px; }
+      h1 { font-size: 1.3rem; }
+      h2 { font-size: 1.02rem; margin: 14px 0 8px; }
+      .sub { margin-bottom: 10px; }
+      .kaart { padding: 12px; margin-bottom: 10px; border-radius: 10px; }
+      .raster { gap: 8px; }
+      .raster:has(> .tegel) { grid-template-columns: 1fr 1fr; }
+      .tegel { padding: 10px 12px; margin-bottom: 0; }
+      .tegel .getal { font-size: 1.25rem; }
+      .tegel .lbl { font-size: 0.75rem; }
+      .taak { padding: 8px 0; gap: 8px; flex-wrap: wrap; }
+      .taak .wat { min-width: 60%; }
+      .paneel .inhoud { padding: 14px 12px 40px; }
+      .klapkop { cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
+      .klapkop::after { content: " ▾"; color: var(--grijs); font-size: 0.85em; }
+      .klapkop.dicht::after { content: " ▸"; }
+      .kaart.klapbaar.dicht { padding-bottom: 12px; }
+      .kaart.klapbaar.dicht > .klapkop { margin-bottom: 0 !important; }
+      .klapweg { display: none !important; }
       .agenda { grid-template-columns: 1fr; }
       main { padding: 16px; }
     }
@@ -528,7 +548,7 @@ function inboxHtml() {
 window.inboxGa = function (knop) {
   if (knop.tab) { document.querySelector(`nav [data-tab="${knop.tab}"]`).click(); return; }
   openLead(knop.lead);
-  if (knop.blok) setTimeout(() => { const el = $(knop.blok); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 300);
+  if (knop.blok) setTimeout(() => { const el = $(knop.blok); if (el) klapOpenTot(el); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 300);
 };
 window.inboxLater = async function (id, knop) {
   knop.disabled = true;
@@ -1657,6 +1677,67 @@ $("menuknop").onclick = () => {
 };
 $("menuachter").onclick = menuDicht;
 document.addEventListener("keydown", e => { if (e.key === "Escape") menuDicht(); });
+// Telefoon: blokken inklapbaar maken, zodat je snel ziet wat er is en alleen openklapt wat je nodig hebt.
+// Werkt op alle pagina's vanzelf (ook na verversen). Op de computer verbergt de CSS niets: daar is alles open.
+//  - een kaart met een kop bovenaan: kop aantikken klapt de kaart in/uit
+//  - een losse kop met een kaart eronder (bv. "Vandaag doen"): klapt die kaart
+//  - koppen in de klantpagina en de groepen in "Wacht op jou": klappen alles tot de volgende kop
+// Standaard dicht, behalve "Wacht op jou" en de eerste groep daarin ("Klant wacht op jou"). Klantpagina: alles dicht, kop + status blijven zichtbaar.
+const klapStand = new Map();   // onthoudt per kop wat je open- of dichtklapte, ook als de pagina opnieuw getekend wordt
+const klapSleutel = (kop) => (kop.closest("section, #paneel") || {}).id + "|" + kop.textContent.replace(/\(\d+[^)]*\)/g, "").replace(/\s+/g, " ").trim().slice(0, 60);
+function klapDoelen(kop) {
+  if (kop.dataset.klap === "kaart") return [...kop.parentElement.children].filter(x => x !== kop);
+  if (kop.dataset.klap === "volgende") return kop.nextElementSibling ? [kop.nextElementSibling] : [];
+  const uit = []; let x = kop.nextElementSibling;
+  while (x && x.tagName !== kop.tagName) { uit.push(x); x = x.nextElementSibling; }
+  return uit;
+}
+function zetKlap(kop, dicht) {
+  kop.classList.toggle("dicht", dicht);
+  if (kop.dataset.klap === "kaart") kop.parentElement.classList.toggle("dicht", dicht);
+  klapDoelen(kop).forEach(x => x.classList.toggle("klapweg", dicht));
+}
+function maakInklapbaar() {
+  const koppen = [];
+  document.querySelectorAll("main .kaart, #paneel .kaart").forEach(k => {
+    const kop = k.firstElementChild;
+    if (kop && /^(H2|H3)$/.test(kop.tagName) || (kop && kop.classList.contains("groet"))) { kop.dataset.klap = "kaart"; k.classList.add("klapbaar"); koppen.push([kop, k.id !== "inbox"]); }
+  });
+  document.querySelectorAll("main > section > h2").forEach(kop => {
+    const volgende = kop.nextElementSibling;
+    if (volgende && (volgende.classList.contains("kaart") || volgende.classList.contains("raster")) && !volgende.classList.contains("klapbaar")) { kop.dataset.klap = "volgende"; koppen.push([kop, true]); }
+  });
+  document.querySelectorAll("#inbox > h3").forEach((kop, i) => { kop.dataset.klap = "groep"; koppen.push([kop, i > 0]); });
+  document.querySelectorAll("#paneel .inhoud > h2").forEach(kop => { kop.dataset.klap = "groep"; koppen.push([kop, true]); });
+  koppen.forEach(([kop, standaardDicht]) => {
+    kop.classList.add("klapkop");
+    const sleutel = klapSleutel(kop);
+    zetKlap(kop, klapStand.has(sleutel) ? klapStand.get(sleutel) : standaardDicht);
+  });
+}
+document.addEventListener("click", e => {
+  const kop = e.target.closest(".klapkop");
+  if (!kop || e.target.closest("button, a, input, select, textarea") || !matchMedia("(max-width: 860px)").matches) return;
+  const dicht = !kop.classList.contains("dicht");
+  klapStand.set(klapSleutel(kop), dicht);
+  zetKlap(kop, dicht);
+});
+// Iets openklappen waar je naartoe springt (bv. vanuit "Wacht op jou" naar het pakket).
+window.klapOpenTot = function (el) {
+  for (let x = el; x && x !== document.body; x = x.parentElement) {
+    if (x.classList.contains("klapweg")) {
+      let kop = x.previousElementSibling;
+      while (kop && !kop.classList.contains("klapkop")) kop = kop.previousElementSibling;
+      if (!kop && x.parentElement.classList.contains("klapbaar")) kop = x.parentElement.firstElementChild;
+      if (kop) { klapStand.set(klapSleutel(kop), false); zetKlap(kop, false); }
+    }
+    if (x.classList.contains("klapbaar") && x.classList.contains("dicht")) { const kop = x.firstElementChild; klapStand.set(klapSleutel(kop), false); zetKlap(kop, false); }
+  }
+};
+let klapGepland = false;
+new MutationObserver(() => { if (klapGepland) return; klapGepland = true; requestAnimationFrame(() => { klapGepland = false; maakInklapbaar(); }); })
+  .observe(document.body, { childList: true, subtree: true });
+
 // Het rode bolletje op de menuknop: aantal nieuwe aanvragen (zelfde getal als in het menu).
 new MutationObserver(() => { $("menustip").textContent = $("teller-nieuw").textContent; })
   .observe($("teller-nieuw"), { childList: true, characterData: true, subtree: true });
