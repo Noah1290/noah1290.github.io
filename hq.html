@@ -513,6 +513,7 @@ function kostenHtml() {
       ${kosten.nameting ? balk(kosten.nameting, "Nametingen (na 4 en 12 weken)") : ""}
       ${kosten.prospect_ai ? balk(kosten.prospect_ai, "AI-vragen lead-agent (±4 cent)") : ""}
       ${kosten.prospect ? balk(kosten.prospect, "Bedrijven onderzocht door de lead-agent") : ""}
+      ${kosten.telegram && kosten.telegram.aantal ? balk(kosten.telegram, "Telegram-berichten (alarm en test, gratis)") : ""}
       ${kosten.google ? balk(kosten.google, "Google-opzoekingen") : ""}
       ${kosten.browser ? (kosten.browser.gekoppeld ? balk(kosten.browser, "Browser-opnames (JavaScript-sites en screenshots)") : '<div class="klein" style="margin:6px 0">Browser nog niet gekoppeld in Cloudflare (binding BROWSER): geen screenshots en JavaScript-sites blijven "onbekend".</div>') : ""}
       <div class="klein" style="margin-top:6px">${esc(kosten.uitleg)}</div>
@@ -522,7 +523,7 @@ function kostenHtml() {
 // "WACHT OP JOU"-INBOX (v50): alles wat op Noah wacht, uitgerekend door de worker
 // =====================================================================
 let inbox = null;
-const INBOX_KLEUR = { klant: "var(--rood)", geld: "var(--oranje)", kwaliteit: "var(--blauw)", leren: "var(--groen, #16a34a)" };
+const INBOX_KLEUR = { dringend: "#b91c1c", klant: "var(--rood)", geld: "var(--oranje)", kwaliteit: "var(--blauw)", leren: "var(--groen, #16a34a)" };
 function wachtTijd(ms) {
   if (!ms) return "";
   const dagen = Math.floor((Date.now() - ms) / 86400000);
@@ -535,18 +536,29 @@ function inboxHtml() {
   return `<div class="kaart" id="inbox">
     <h2 style="margin-top:0">📬 Wacht op jou <span class="klein">(${p.length} ${p.length === 1 ? "punt" : "punten"})</span></h2>
     ${!p.length ? `<p>Niets wacht op je. 👍</p>` : ""}
-    ${groepen.map(s => `<h3 style="margin:14px 0 4px;color:${INBOX_KLEUR[s]}">${esc(inbox.soorten[s])} (${inbox.telling[s]})</h3>
+    ${groepen.map(s => `<h3 data-soort="${esc(s)}" style="margin:14px 0 4px;color:${INBOX_KLEUR[s] || "inherit"}">${esc(inbox.soorten[s])} (${inbox.telling[s]})</h3>
       ${p.filter(x => x.soort === s).map(x => `<div class="taak" style="${x.rood ? "border-left:4px solid var(--rood);padding-left:8px" : ""}">
         <div class="wat"><strong>${esc(x.titel)}</strong>${x.wie ? ` — ${esc(x.wie)}` : ""}
-          <div class="klein">${esc(x.waarom || "")} · ${esc(x.agent)}${x.sinds ? ` · wacht ${wachtTijd(x.sinds)}` : ""}${x.rood ? ' · <span style="color:var(--rood)">te lang!</span>' : ""}</div></div>
-        <button class="licht klein" onclick='inboxGa(${JSON.stringify(x.knop).replace(/'/g, "&#39;")})'>${esc(x.knop.tekst)}</button>
-        <button class="licht klein" title="Tot morgenochtend wegzetten" onclick='inboxLater(${JSON.stringify(x.id).replace(/'/g, "&#39;")}, this)'>Later</button>
+          <div class="klein">${esc(x.waarom || "")} · ${esc(x.agent)}${x.sinds ? ` · wacht ${wachtTijd(x.sinds)}` : ""}${x.rood && x.soort !== "dringend" ? ' · <span style="color:var(--rood)">te lang!</span>' : ""}</div></div>
+        <button class="licht klein" onclick='inboxGa(${JSON.stringify(x.knop).replace(/'/g, "&#39;")}, this)'>${esc(x.knop.tekst)}</button>
+        ${x.soort === "dringend" ? "" : `<button class="licht klein" title="Tot morgenochtend wegzetten" onclick='inboxLater(${JSON.stringify(x.id).replace(/'/g, "&#39;")}, this)'>Later</button>`}
       </div>`).join("")}`).join("")}
     ${inbox.weggezet ? `<p class="klein" style="margin-top:10px">${inbox.weggezet} ${inbox.weggezet === 1 ? "punt" : "punten"} weggezet tot morgen${inbox.weggezet_rood ? `, waarvan <span style="color:var(--rood)">${inbox.weggezet_rood} te lang wachtend</span>` : ""}.</p>` : ""}
   </div>`;
 }
-window.inboxGa = function (knop) {
-  if (knop.tab) { document.querySelector(`nav [data-tab="${knop.tab}"]`).click(); return; }
+window.inboxGa = async function (knop, el) {
+  // Alarm (v56): "Gezien" = geen herhaling meer; het punt verdwijnt uit "Wacht op jou".
+  if (knop.alarm) {
+    if (el) el.disabled = true;
+    try { alarm = await api("alarm", { actie: "gezien", sleutel: knop.alarm }); } catch (e) { alert(e.message); }
+    inbox = await api("inbox").catch(() => inbox); toonVandaag();
+    return;
+  }
+  if (knop.tab) {
+    document.querySelector(`nav [data-tab="${knop.tab}"]`).click();
+    if (knop.blok) setTimeout(() => { const b = $(knop.blok); if (b) { klapOpenTot(b); b.scrollIntoView({ behavior: "smooth", block: "start" }); } }, 300);
+    return;
+  }
   openLead(knop.lead);
   if (knop.blok) setTimeout(() => { const el = $(knop.blok); if (el) klapOpenTot(el); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 300);
 };
@@ -865,7 +877,9 @@ function toonInstellingen() {
         </div>
       </div>
       <button type="submit">Opslaan</button> <button type="button" class="licht" id="standaard">Terug naar standaard</button>
-    </form>`;
+    </form>
+    <div class="kaart" id="alarmvak" style="margin-top:14px">${alarm ? alarmHtml(alarm) : '<h2 style="margin-top:0">🚨 Telegram-alarm</h2><p class="klein">Laden…</p>'}</div>`;
+  laadAlarm();
   $("instform").addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -882,6 +896,151 @@ function toonInstellingen() {
     alles();
   });
 }
+
+// =====================================================================
+// TELEGRAM-ALARM (v56): alleen extreem dringende zaken. De worker beslist met vaste regels (src/alarm.js);
+// hier staan koppelen, de instellingen, wat nu dringend is, een testknop en het logboek. Nooit klantgegevens in een bericht.
+// =====================================================================
+let alarm = null;
+let koppel = null;   // tijdens het koppelen: { bot, code, link, qr, status, verlopen, stopOp, timer, bezig }
+const alarmHoe = (p) => p.verstuurd_op ? `Telegram verstuurd ${p.verstuurd_tekst}` : p.niet_via ? `niet via Telegram: ${p.niet_via}`
+  : p.uitgesteld ? "Telegram volgt na de stille uren" : "Telegram volgt bij de volgende controle";
+const ALARM_UITLEG = `<details style="margin-top:12px"><summary>Hoe koppel ik Telegram? (stap voor stap)</summary>
+  <ol class="klein">
+    <li>Open Telegram en zoek <b>@BotFather</b> (met blauw vinkje). Druk op Start en stuur <code>/newbot</code>.</li>
+    <li>Kies een naam (bijv. <i>Ondrix Alarm</i>) en een gebruikersnaam die eindigt op <code>bot</code> (bijv. <i>OndrixAlarmBot</i>).</li>
+    <li>BotFather stuurt je de <b>bot-sleutel</b> (token), zoiets als <code>123456789:AAH…</code>. Dat is het wachtwoord van je bot: deel hem met niemand, ook niet in een chat of screenshot.</li>
+    <li>Zet hem in Cloudflare: open de terminal, ga naar de map <code>ai-spiegel-worker</code> en typ <code>npx wrangler secret put TELEGRAM_TOKEN</code>. Plak de sleutel en druk op Enter.</li>
+    <li>Ververs dit dashboard en druk hierboven op <b>Koppel Telegram</b>. Open de bot en druk in Telegram op <b>Start</b>.</li>
+    <li>Druk op <b>Stuur testbericht</b>. Sleutel uitgelekt? In BotFather: <code>/mybots</code> → je bot → API Token → Revoke current token. Zet de nieuwe sleutel daarna opnieuw als Secret.</li>
+  </ol>
+  <p class="klein">Volledige uitleg: <code>ai-spiegel-worker/alarm/telegram-koppelen.md</code></p></details>`;
+function koppelHtml() {
+  if (!koppel) return "";
+  if (koppel.verlopen) return '<div class="melding oranje">De koppelcode is verlopen (hij is 30 minuten geldig). Druk opnieuw op "Koppel Telegram".</div>';
+  const qr = koppel.qr ? `<img alt="QR-code naar de bot" width="150" height="150" style="float:right;margin:0 0 8px 12px;background:#fff;border-radius:8px"
+    src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(koppel.qr)}">` : "";
+  return `<div class="melding blauw" id="al-koppelvak" style="overflow:hidden">${qr}<strong>Koppelen in 3 stappen</strong>
+    <ol style="margin:6px 0 0 18px;padding:0">
+      <li style="margin-bottom:6px"><a class="knop" href="${esc(koppel.link)}" target="_blank" rel="noopener">Open @${esc(koppel.bot)} in Telegram</a>${koppel.qr ? ' <span class="klein">of scan de QR-code met je telefoon</span>' : ""}</li>
+      <li style="margin-bottom:6px">Druk in Telegram op <b>Start</b>. Geen Start-knop? Stuur dan de code <code>${esc(koppel.code)}</code> als bericht naar de bot.</li>
+      <li>Klaar: dit vak ziet het vanzelf. <span class="klein" id="al-koppelstatus">${esc(koppel.status || "Wachten op Telegram…")}</span>
+        <button type="button" class="licht klein" id="al-koppelcheck">Controleer nu</button></li>
+    </ol></div>`;
+}
+function alarmHtml(a) {
+  const i = a.instellingen || {}, v = a.vandaag || {};
+  const vinkje = (id, aan, tekst) => `<label style="display:flex;align-items:center;gap:6px;margin:6px 0"><input type="checkbox" id="${id}" style="width:auto;margin:0" ${aan ? "checked" : ""}> ${tekst}</label>`;
+  const kanaal = a.token === "ontbreekt"
+    ? `<div class="melding oranje">Telegram is nog niet ingesteld: alarmen staan alleen hier en in "Wacht op jou". <b>Stap 1:</b> maak een bot bij BotFather en zet de bot-sleutel als Secret <code>TELEGRAM_TOKEN</code> in Cloudflare (zie "Hoe koppel ik Telegram?" onderaan dit blok).</div>`
+    : a.token === "verkeerde_vorm"
+    ? '<div class="melding rood">De bot-sleutel in <code>TELEGRAM_TOKEN</code> heeft een verkeerde vorm. Kopieer hem opnieuw uit BotFather (iets als 123456789:AAH…) en zet hem opnieuw als Secret.</div>'
+    : !a.koppeling
+    ? `<div class="melding oranje">De bot-sleutel staat klaar. <b>Stap 2:</b> koppel je eigen Telegram, dan weet de bot naar wie hij moet sturen.
+        <div class="rij" style="margin-top:8px"><button type="button" id="al-koppel">${koppel && !koppel.verlopen ? "Nieuwe koppelcode" : "Koppel Telegram"}</button></div></div>${koppelHtml()}`
+    : a.kanaal && a.kanaal.ok === false
+    ? `<div class="melding rood">⚠️ Het laatste Telegram-bericht is mislukt: ${esc(a.kanaal.fout || "")}. Het alarm probeert het over een uur opnieuw.
+        <div class="rij" style="margin-top:8px"><button type="button" class="licht klein" id="al-koppel">Opnieuw koppelen</button><button type="button" class="licht klein" id="al-ontkoppel">Ontkoppel</button></div></div>${koppelHtml()}`
+    : `<div class="melding groen">✅ Telegram is gekoppeld met @${esc(a.koppeling.bot)} (sinds ${esc(a.koppeling.sinds)})${a.kanaal && a.kanaal.ok ? " en het laatste bericht kwam aan bij Telegram" : ""}.
+        <button type="button" class="licht klein" id="al-ontkoppel" style="margin-left:6px">Ontkoppel</button></div>`;
+  const punten = (a.punten || []).map(p => `<div class="taak"><div class="wat"><strong>${esc(p.kop)}:</strong> ${esc(p.tekst)}
+      <div class="klein">sinds ${esc(p.eerst_tekst)} · ${esc(alarmHoe(p))}${p.gezien_op ? " · gezien" : ""}</div></div>
+      ${p.gezien_op ? "" : `<button class="licht klein" onclick='alarmGezien(${JSON.stringify(p.sleutel).replace(/'/g, "&#39;")}, this)'>Gezien</button>`}</div>`).join("");
+  const log = (a.log || []).slice(0, 10).map(r => `<tr><td>${esc(r.op)}</td><td>${esc(r.tekst)}</td><td>${esc(r.uitkomst)}</td></tr>`).join("");
+  return `<h2 style="margin-top:0">🚨 Telegram-alarm</h2>
+    <p class="klein">Alleen extreem dringende zaken: een klant komt in de knel, het systeem ligt stil, een daglimiet is op of veel mislukte inlogpogingen${i.kans ? ", en een hete kans via de QR-code" : ""}. De code beslist, nooit de AI. Er staan nooit namen of klantgegevens in het bericht.</p>
+    ${kanaal}
+    ${a.controle_draait ? "" : '<div class="melding rood">De alarmcontrole heeft het afgelopen uur niet gedraaid. Staat de derde cron (5,15,25,35,45,55 * * * *) in Cloudflare?</div>'}
+    <h3>Nu dringend</h3>
+    ${punten || '<p class="klein">Niets dringends. 👍</p>'}
+    <h3>Instellingen</h3>
+    <form id="alarmform">
+      ${vinkje("al-telegram", i.telegram, "Alarm via Telegram sturen")}
+      <div class="raster" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+        <label>Stil vanaf<input type="time" id="al-van" value="${esc(i.stil_van)}"></label>
+        <label>Stil tot<input type="time" id="al-tot" value="${esc(i.stil_tot)}"></label>
+        <label>Max. alarmen per dag<input type="number" min="1" max="5" id="al-max" value="${esc(i.max_per_dag)}"></label>
+      </div>
+      ${vinkje("al-systeem", i.systeem_in_stilte, '"Systeem ligt stil" ook in de stille uren sturen')}
+      ${vinkje("al-kans", i.kans, "Hete kans: alarm als iemand via de QR-code op de kaart een afspraak wil")}
+      <div class="rij"><button type="submit">Opslaan</button><button type="button" class="licht" id="al-test">Stuur testbericht</button><button type="button" class="licht" id="al-ronde">Nu controleren</button><span class="klein" id="al-melding"></span></div>
+    </form>
+    <p class="klein" style="margin-top:10px">Vandaag: ${esc(v.alarmen || 0)} ${v.alarmen === 1 ? "alarm" : "alarmen"} · ${esc(v.telegram || 0)} van max. ${esc(v.max_telegram || 0)} Telegram-berichten${a.stil_nu ? " · nu stille uren" : ""}.</p>
+    ${log ? `<h3>Logboek (laatste 10)</h3><table class="klein"><tr><th>Wanneer</th><th>Wat</th><th>Uitkomst</th></tr>${log}</table>` : ""}
+    ${ALARM_UITLEG}`;
+}
+function toonAlarm() {
+  const vak = $("alarmvak");
+  if (!vak || !alarm) return;
+  vak.innerHTML = alarmHtml(alarm);
+  const melding = (t) => { $("al-melding").textContent = t; };
+  const bezig = async (knop, werk) => { knop.disabled = true; try { await werk(); } catch (e) { melding(e.message); knop.disabled = false; } };
+  $("alarmform").addEventListener("submit", (e) => {
+    e.preventDefault();
+    bezig(e.submitter || e.target.querySelector("button"), async () => {
+      alarm = await api("alarm", { actie: "instellingen", instellingen: { telegram: $("al-telegram").checked, stil_van: $("al-van").value, stil_tot: $("al-tot").value,
+        max_per_dag: parseInt($("al-max").value, 10), systeem_in_stilte: $("al-systeem").checked, kans: $("al-kans").checked } });
+      toonAlarm(); $("al-melding").textContent = "Opgeslagen.";
+    });
+  });
+  $("al-test").onclick = (e) => bezig(e.target, async () => {
+    const r = await api("alarm", { actie: "test" });
+    alarm = r; toonAlarm(); $("al-melding").textContent = r.ok ? "Testbericht verstuurd: kijk in Telegram." : `Niet gelukt: ${r.fout}`;
+  });
+  $("al-ronde").onclick = (e) => bezig(e.target, async () => {
+    const r = await api("alarm", { actie: "ronde" });
+    alarm = r; toonAlarm(); $("al-melding").textContent = `Gecontroleerd: ${r.ronde.dringend} dringend${r.ronde.uitkomst === "verstuurd" ? ", Telegram verstuurd" : ""}.`;
+    inbox = await api("inbox").catch(() => inbox); toonVandaag();
+  });
+  const k = $("al-koppel"); if (k) k.onclick = (e) => bezig(e.target, koppelBegin);
+  const kc = $("al-koppelcheck"); if (kc) kc.onclick = () => koppelKijk(true);
+  const o = $("al-ontkoppel");
+  if (o) o.onclick = (e) => {
+    if (!confirm("Telegram ontkoppelen? Alarmen staan daarna alleen nog in het dashboard.")) return;
+    bezig(e.target, async () => { koppelStop(); koppel = null; alarm = await api("alarm", { actie: "ontkoppel" }); toonAlarm(); $("al-melding").textContent = "Ontkoppeld."; });
+  };
+}
+// Koppelen: de worker maakt een eenmalige code; Noah drukt in Telegram op Start; dit blok kijkt elke 5 seconden (max. 3 minuten).
+function koppelStop() { if (koppel && koppel.timer) { clearInterval(koppel.timer); koppel.timer = null; } }
+function zetKoppelStatus(t) { if (koppel) koppel.status = t; const s = $("al-koppelstatus"); if (s) s.textContent = t; }
+async function koppelBegin() {
+  koppelStop();
+  const r = await api("alarm", { actie: "koppel_start" });
+  koppel = { bot: r.bot, code: r.code, link: r.link, qr: r.qr, status: "", stopOp: Date.now() + 3 * 60000 };
+  koppel.timer = setInterval(() => {
+    if (!koppel) return;
+    if (Date.now() > koppel.stopOp) { koppelStop(); zetKoppelStatus("Nog niets gezien. Druk in Telegram op Start en daarna hier op 'Controleer nu'."); return; }
+    koppelKijk(false);
+  }, 5000);
+  toonAlarm();
+}
+async function koppelKijk(handmatig) {
+  if (!koppel || koppel.bezig || koppel.verlopen) return;
+  koppel.bezig = true;
+  try {
+    const r = await api("alarm", { actie: "koppel_check" });
+    if (r.klaar) {
+      koppelStop(); koppel = null; alarm = r; toonAlarm();
+      $("al-melding").textContent = r.bevestigd ? "✅ Gekoppeld! In Telegram staat nu een bevestiging." : `Gekoppeld, maar de bevestiging in Telegram lukte niet: ${r.fout}`;
+      return;
+    }
+    if (r.verlopen) { koppelStop(); koppel.verlopen = true; toonAlarm(); return; }
+    if (handmatig) zetKoppelStatus("Nog geen Start gezien. Druk in Telegram op Start en probeer het opnieuw.");
+  } catch (e) { koppelStop(); zetKoppelStatus(e.message); }
+  finally { if (koppel) koppel.bezig = false; }
+}
+// Terug uit de Telegram-app (telefoon): meteen kijken, want een tabblad op de achtergrond loopt soms niet door.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && koppel && !koppel.verlopen) koppelKijk(false); });
+async function laadAlarm() {
+  try { alarm = await api("alarm"); toonAlarm(); }
+  catch (e) { const vak = $("alarmvak"); if (vak && !alarm) vak.innerHTML = `<h2 style="margin-top:0">🚨 Telegram-alarm</h2><p class="klein">Kon het alarm niet laden (worker bijgewerkt?): ${esc(e.message)}</p>`; }
+}
+window.alarmGezien = async function (sleutel, knop) {
+  knop.disabled = true;
+  try { alarm = await api("alarm", { actie: "gezien", sleutel }); } catch (e) { alert(e.message); }
+  await laadAlarm();
+  inbox = await api("inbox").catch(() => inbox); toonVandaag();
+};
 
 // =====================================================================
 // PANEEL: één aanvraag met rapport, mails, notities
@@ -1754,6 +1913,7 @@ document.querySelectorAll("nav [data-tab]").forEach(b => b.addEventListener("cli
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("verborgen", s.id !== "tab-" + b.dataset.tab));
   if (b.dataset.tab === "leren") laadLeren();
   if (b.dataset.tab === "leads") laadLeads();   // pas laden als je de tab opent (scheelt opslag-leesacties)
+  if (b.dataset.tab === "instellingen" && !koppel) laadAlarm();   // verse stand van het alarm (bijv. net de bot-sleutel gezet)
   $("huidigtab").textContent = b.firstChild.textContent.trim();
   menuDicht();
 }));
@@ -1772,7 +1932,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") menuDicht();
 //  - een kaart met een kop bovenaan: kop aantikken klapt de kaart in/uit
 //  - een losse kop met een kaart eronder (bv. "Vandaag doen"): klapt die kaart
 //  - koppen in de klantpagina en de groepen in "Wacht op jou": klappen alles tot de volgende kop
-// Standaard dicht, behalve "Wacht op jou" en de eerste groep daarin ("Klant wacht op jou"). Klantpagina: alles dicht, kop + status blijven zichtbaar.
+// Standaard dicht, behalve "Wacht op jou" en daarin de groepen "Dringend" en "Klant wacht op jou". Klantpagina: alles dicht, kop + status blijven zichtbaar.
 const klapStand = new Map();   // onthoudt per kop wat je open- of dichtklapte, ook als de pagina opnieuw getekend wordt
 const klapSleutel = (kop) => (kop.closest("section, #paneel") || {}).id + "|" + kop.textContent.replace(/\(\d+[^)]*\)/g, "").replace(/\s+/g, " ").trim().slice(0, 60);
 function klapDoelen(kop) {
@@ -1797,7 +1957,7 @@ function maakInklapbaar() {
     const volgende = kop.nextElementSibling;
     if (volgende && (volgende.classList.contains("kaart") || volgende.classList.contains("raster")) && !volgende.classList.contains("klapbaar")) { kop.dataset.klap = "volgende"; koppen.push([kop, true]); }
   });
-  document.querySelectorAll("#inbox > h3").forEach((kop, i) => { kop.dataset.klap = "groep"; koppen.push([kop, i > 0]); });
+  document.querySelectorAll("#inbox > h3").forEach((kop, i) => { kop.dataset.klap = "groep"; koppen.push([kop, kop.dataset.soort ? !["dringend", "klant"].includes(kop.dataset.soort) : i > 0]); });
   document.querySelectorAll("#paneel .inhoud > h2").forEach(kop => { kop.dataset.klap = "groep"; koppen.push([kop, true]); });
   koppen.forEach(([kop, standaardDicht]) => {
     kop.classList.add("klapkop");
