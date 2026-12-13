@@ -227,7 +227,6 @@ const STANDAARD = {
   termijn_rapport: 2,        // werkdagen na aanvraag: rapport + offerte versturen
   opvolgen_na: 3,            // werkdagen na offerte: opvolgen
   termijn_uitvoering: 5,     // werkdagen na akkoord: opleveren
-  herscan_na: 30,            // kalenderdagen na oplevering: herscan
   korting: 15,               // pakketkorting in % bij 3 of meer verbeteringen
   // Minuten werk per verbeterpunt (voor je planning) en prijs per onderdeel (voor de offerte, excl. btw).
   minuten: {
@@ -239,7 +238,7 @@ const STANDAARD = {
     "Duidelijke uitleg van je diensten en werkgebied": 60,
   },
   prijzen: { schema: 125, robots: 35, titel: 35, meta: 35, contact: 35, tekst: 150, https: 50, llms: 50, mobiel: 75, reviews: 50, sitemap: 35 },
-  vaste_minuten: { rapport: 30, opvolgen: 15, oplevering_extra: 30, herscan: 20 },
+  vaste_minuten: { rapport: 30, opvolgen: 15, oplevering_extra: 30 },
 };
 // Welk prijsonderdeel hoort bij welk verbeterpunt (sommige vallen samen onder één prijs).
 const PRIJS_VAN = {
@@ -390,11 +389,8 @@ function taken() {
       const akkoord = begin(l.akkoord_op || l.bijgewerkt || l.tijd);
       lijst.push({ ...basis, soort: "uitvoeren", titel: "Verbeteringen uitvoeren + opleveren", minuten: geschatteMinuten(l),
                    start: akkoord, deadline: plusWerkdagen(akkoord, inst.termijn_uitvoering) });
-    } else if (l.status === "opgeleverd") {
-      const start = plusDagen(begin(l.opgeleverd_op || l.bijgewerkt || l.tijd), inst.herscan_na);
-      lijst.push({ ...basis, soort: "herscan", titel: "Herscan + resultaat sturen", minuten: inst.vaste_minuten.herscan,
-                   start, deadline: plusWerkdagen(start, 2) });
     }
+    // Na de oplevering: geen herscan meer (vervalt 13-12-2026). De nameting na 4 en 12 weken doet de worker zelf.
   }
   // Wat al te laat had moeten starten, kan pas vandaag beginnen.
   for (const t of lijst) if (t.start < nu) t.start = nu;
@@ -487,44 +483,43 @@ function mails(l) {
   const bedrijf = r.naam || l.bedrijf || "je bedrijf";
   const site = r.website || l.website || "";
   const o = offerte(l);
-  const offerteRegels = o.regels.map(x => `- ${x.naam}: ${euro(x.prijs)}`).join("\n") +
-    (o.korting ? `\n- Pakketkorting (${inst.korting}%): -${euro(o.korting)}` : "") + `\n\nTotaal: ${euro(o.prijs)} excl. btw, eenmalig.`;
   const lever = eerstMogelijkeOplevering(geschatteMinuten(l));
-  const ondertekening = "\n\nGroet,\nNoah Bruinsma\nOndrix";
+  const ondertekening = "\n\nGroet,\nNoah\nOndrix";
   // Eerste zin van de AI-check ("Claude noemt je bij 0 van de 3 vragen."), als die er is.
   const aiZin = ((l.ai || "").match(/^[^.]*\d+ van de \d+[^.]*\./) || [""])[0].replace(/vragen\.$/, "klantvragen die ik stelde.").replace(/\((\d+) vragen?, elk/, "($1 klantvragen, elk");
-  const gZin = googleMailZin(l.google);
-  // Invulvelden voor alle mails. Het rapport gaat vandaag uit, tenzij het al verstuurd is.
-  const velden = { akkoorddatum: langeDatum(akkoordDatum(l.rapport_verstuurd_op || new Date())) };
+  const gZin = googleMailZin(l.google);   // alleen als de Google-check aan staat (nu uit)
+  // Invulvelden (mailteksten 13-12-2026, uit "Sellbird Harvey"). Het rapport gaat vandaag uit, tenzij het al verstuurd is.
+  const velden = {
+    voornaam, bedrijf, website: site.replace(/^https?:\/\/(www\.)?|\/$/g, ""), score: r.score ?? "?", ai_zin: aiZin,
+    verbeterpunten: "\n" + o.regels.slice().sort((x, y) => y.prijs - x.prijs).slice(0, 3).map(x => `- ${x.naam}`).join("\n"),
+    prijs: euro(o.prijs), akkoorddatum: langeDatum(akkoordDatum(l.rapport_verstuurd_op || new Date())),
+    opleverdatum: lever ? langeDatum(lever) : "",
+  };
+  const klaarZin = lever ? "Dan is het uiterlijk {opleverdatum} klaar." : `Dan is het binnen ${inst.termijn_uitvoering} werkdagen na je akkoord klaar.`;
   const alle = {
     rapport: {
-      onderwerp: `Je AI-Spiegel rapport voor ${bedrijf}`,
-      tekst: `Hoi ${voornaam},\n\nBedankt voor je aanvraag! Ik heb ${site.replace(/^https?:\/\/(www\.)?|\/$/g, "")} helemaal doorgelicht.\n\n` +
-        `Je score: ${r.score ?? "?"} van de 100.` + (aiZin ? ` ${aiZin}` : "") + `\n\n` + (gZin ? gZin + `\n\n` : "") +
+      onderwerp: "Je AI-Spiegel rapport voor {bedrijf}",
+      tekst: "Hoi {voornaam},\n\nDank je voor je aanvraag. Ik heb {website} bekeken en de AI-check gedaan.\n\n" +
+        "Je score is {score} van de 100." + (aiZin ? " {ai_zin}" : "") + (gZin ? "\n\n" + gZin : "") + "\n\n" +
         (o.regels.length
-          ? `De belangrijkste verbeterpunten:\n${o.regels.slice().sort((x, y) => y.prijs - x.prijs).slice(0, 3).map(x => `- ${x.naam}`).join("\n")}` +
-            ((r.punten || []).length > 3 ? `\n(in totaal ${(r.punten || []).length} punten)` : "") + `\n\n` +
-            `Ik regel het allemaal voor ${euro(o.prijs)} excl. btw, eenmalig${o.korting ? " (inclusief pakketkorting)" : ""}. ` +
-            `Geef je uiterlijk {akkoorddatum} akkoord, dan gaan we direct van start. ` +
-            (lever ? `Bij een akkoord deze week is alles uiterlijk ${DAGEN_LANG[lever.getDay()]} ${lever.getDate()}-${lever.getMonth() + 1} klaar. ` : `Na je akkoord is het binnen ${inst.termijn_uitvoering} werkdagen klaar. `) +
-            `Na 30 dagen krijg je een gratis herscan.\n\nReageer gewoon op deze mail.`
-          : `Er zijn geen grote verbeterpunten gevonden. Mooi! Heb je vragen, reageer gerust op deze mail.`) + ondertekening,
+          ? "Dit zou ik als eerste verbeteren:{verbeterpunten}\n\n" +
+            "Ik kan dit voor je regelen voor {prijs} excl. btw, eenmalig. Jij beantwoordt een paar korte vragen en keurt de teksten goed, de rest doe ik. " +
+            "Na 4 en na 12 weken stel ik dezelfde vragen opnieuw aan ChatGPT en Claude, zodat je ziet wat het doet. " +
+            "Een plek in hun antwoorden kan niemand beloven, maar we vergroten de kans en meten het eerlijk.\n\n" +
+            `Laat je het me vóór {akkoorddatum} weten? ${klaarZin} Je kunt gewoon op deze mail reageren.`
+          : "Ik heb geen grote verbeterpunten gevonden. Mooi!") + ondertekening,
     },
     opvolgen: {
-      onderwerp: `Even checken: je AI-Spiegel rapport`,
-      tekst: `Hoi ${voornaam},\n\nVorige week stuurde ik je het AI-Spiegel rapport voor ${bedrijf}. Ben je er al aan toegekomen?\n\n` +
-        `Als je wilt, loop ik het in 10 minuten telefonisch met je door. Laat maar weten wat je uitkomt.` + ondertekening,
+      onderwerp: "Even checken: je AI-Spiegel rapport",
+      tekst: "Hoi {voornaam},\n\nVorige week stuurde ik je het AI-Spiegel rapport voor {bedrijf}. Ben je er al aan toegekomen?\n\n" +
+        "Als je wilt, loop ik het in 10 minuten met je door aan de telefoon. Laat maar weten wanneer het je uitkomt.\n\n" +
+        "Geen interesse? Dat is ook prima, dan hoor ik dat graag. Dan stuur ik je verder niets." + ondertekening,
     },
     oplevering: {
-      onderwerp: `Klaar: je website is beter leesbaar voor AI`,
-      tekst: `Hoi ${voornaam},\n\nDe verbeteringen voor ${site} zijn klaar en staan live.\n\n` +
-        `Over 30 dagen doe ik een herscan en stuur ik je het resultaat, zodat je ziet wat het heeft opgeleverd.\n\n` +
-        `De factuur volgt apart. Fijn om met je samen te werken!` + ondertekening,
-    },
-    herscan: {
-      onderwerp: `Je herscan: zo staat ${bedrijf} er nu voor`,
-      tekst: `Hoi ${voornaam},\n\nZoals beloofd heb ik je website opnieuw gescand.\n\nVoor: ${r.score ?? "?"} van de 100\nNu: [VUL IN] van de 100\n\n` +
-        `[VUL IN: wat de AI-check nu laat zien]\n\nWeet jij nog andere ondernemers die hier iets aan hebben? Ik help ze graag.` + ondertekening,
+      onderwerp: "Klaar: de nieuwe teksten voor {bedrijf} staan online",
+      tekst: "Hoi {voornaam},\n\nDe nieuwe teksten voor {website} staan online.\n\n" +
+        "Over 4 weken stel ik dezelfde vragen opnieuw aan ChatGPT en Claude, en na 12 weken nog een keer. Ik stuur je allebei de keren de uitkomst, ook als het tegenvalt.\n\n" +
+        "De factuur stuur ik je apart.\n\nFijn dat ik dit voor je mocht doen!" + ondertekening,
     },
   };
   for (const m of Object.values(alle)) { m.onderwerp = vulIn(m.onderwerp, velden); m.tekst = vulIn(m.tekst, velden); }
@@ -905,7 +900,6 @@ function toonInstellingen() {
           <label>Rapport binnen (werkdagen)<input type="number" min="1" name="termijn_rapport" value="${inst.termijn_rapport}"></label>
           <label>Opvolgen na (werkdagen)<input type="number" min="1" name="opvolgen_na" value="${inst.opvolgen_na}"></label>
           <label>Opleveren binnen (werkdagen)<input type="number" min="1" name="termijn_uitvoering" value="${inst.termijn_uitvoering}"></label>
-          <label>Herscan na (dagen)<input type="number" min="7" name="herscan_na" value="${inst.herscan_na}"></label>
           <label>Pakketkorting (%)<input type="number" min="0" max="50" name="korting" value="${inst.korting}"></label>
         </div>
       </div>
@@ -927,7 +921,7 @@ function toonInstellingen() {
     e.preventDefault();
     const f = new FormData(e.target);
     for (const d of [0, 1, 2, 3, 4, 5, 6]) inst.uren[d] = parseFloat(f.get("uren_" + d)) || 0;
-    for (const k of ["buffer", "termijn_rapport", "opvolgen_na", "termijn_uitvoering", "herscan_na", "korting"]) inst[k] = parseFloat(f.get(k)) || 0;
+    for (const k of ["buffer", "termijn_rapport", "opvolgen_na", "termijn_uitvoering", "korting"]) inst[k] = parseFloat(f.get(k)) || 0;
     for (const k of Object.keys(inst.prijzen)) inst.prijzen[k] = parseFloat(f.get("prijs_" + k)) || 0;
     e.target.querySelectorAll("[data-min]").forEach(x => inst.minuten[x.dataset.min] = parseFloat(x.value) || 0);
     try { await api("instellingen", { instellingen: inst }); alles(); alert("Opgeslagen."); } catch (err) { alert(err.message); }
@@ -1169,7 +1163,7 @@ window.openLead = function (id) {
     <div id="nametingvak"><p class="klein">Laden…</p></div>
 
     <h2>Mails van je secretaresse</h2>
-    <div class="tabjes">${Object.keys(m).map(k => `<button class="licht klein" data-mail="${k}">${{ rapport: "Rapport + offerte", opvolgen: "Opvolgen", oplevering: "Oplevering", herscan: "Herscan" }[k]}</button>`).join("")}</div>
+    <div class="tabjes">${Object.keys(m).map(k => `<button class="licht klein" data-mail="${k}">${{ rapport: "Rapport + offerte", opvolgen: "Opvolgen", oplevering: "Oplevering" }[k]}</button>`).join("")}</div>
     <div id="mailvak"></div>
 
     <h2>Gegevens</h2>
@@ -1198,7 +1192,7 @@ window.openLead = function (id) {
     $("kopieerMail").onclick = () => navigator.clipboard.writeText(x.tekst).then(() => $("kopieerMail").textContent = "Gekopieerd ✓");
   };
   document.querySelectorAll("[data-mail]").forEach(b => b.onclick = () => toonMail(b.dataset.mail));
-  toonMail(l.status === "opgeleverd" ? "herscan" : ["rapport_verstuurd", "offerte_verstuurd"].includes(l.status) ? "opvolgen" : ["akkoord", "in_uitvoering"].includes(l.status) ? "oplevering" : "rapport");
+  toonMail(l.status === "opgeleverd" ? "oplevering" : ["rapport_verstuurd", "offerte_verstuurd"].includes(l.status) ? "opvolgen" : ["akkoord", "in_uitvoering"].includes(l.status) ? "oplevering" : "rapport");
   $("leadform").addEventListener("submit", async (e) => {
     e.preventDefault();
     const wijzig = Object.fromEntries(new FormData(e.target));
@@ -1317,6 +1311,7 @@ function toonNameting(id, d) {
         <span class="klein">(${esc((NM_UITKOMST[v.uitkomst] || [v.uitkomst])[0])})</span></li>`).join("")}</ul>
       ${laatste ? (m.verstuurd_op ? `<p class="klein">Verslag verstuurd op ${esc(m.verstuurd_op)}${m.aangepast ? " (aangepast)" : ""}.</p>`
         : `<p class="klein">Concept-verslag voor de klant. Pas aan als je wilt, verstuur het zelf, en klik daarna op "Verstuurd".</p>
+           ${m.onderwerp ? `<p class="klein">Onderwerp: <strong>${esc(m.onderwerp)}</strong></p>` : ""}
            <textarea id="nmverslag" style="width:100%;min-height:220px">${esc(m.verslag)}</textarea>
            <div class="rij" style="margin-top:6px"><button class="licht klein" onclick="navigator.clipboard.writeText($('nmverslag').value)">Kopieer</button>
            <button class="klein" onclick="nametingActie('${esc(id)}','verstuurd',{tekst:$('nmverslag').value},this)">Verstuurd</button></div>`) : ""}
@@ -1338,7 +1333,7 @@ async function laadIntake(id) {
 }
 
 window.maakIntake = async function (id) {
-  const toon = ($("intaketoon") || {}).value || "je";
+  const toon = "je";
   const knop = $("intakeknop"); if (knop) { knop.disabled = true; knop.textContent = "Intake-agent is bezig (±15 sec)…"; }
   try { toonIntake(id, await api("intake", { id, toon })); }
   catch (e) { $("intakevak").insertAdjacentHTML("afterbegin", `<div class="melding rood">${esc(e.message)}</div>`); if (knop) { knop.disabled = false; knop.textContent = "Opnieuw proberen"; } }
@@ -1352,7 +1347,7 @@ window.intakeActie = async function (id, actie, extra = {}) {
 function toonIntake(id, d) {
   const vak = $("intakevak"); if (!vak) return;
   const i = d.intake;
-  const toonKeuze = (huidig) => `<select id="intaketoon" style="width:auto"><option value="je" ${huidig !== "u" ? "selected" : ""}>je</option><option value="u" ${huidig === "u" ? "selected" : ""}>u</option></select>`;
+  const toonKeuze = () => "<b>je</b>";   // besluit 13-12-2026: altijd je-vorm
   if (!i) {
     vak.innerHTML = `<p class="klein">De intake-agent haalt uit het verbeterpakket wat er op de site ontbreekt en maakt daar een korte vragenlijst van (ronde 1: max. 5 vragen). Jij keurt goed en verstuurt zelf.</p>
       <div class="rij">Aanspreken met ${toonKeuze("je")} <button id="intakeknop" onclick="maakIntake('${id}')">Maak intake-vragen</button></div>`;
