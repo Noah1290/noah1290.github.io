@@ -286,6 +286,44 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DAGEN = ["zo", "ma", "di", "wo", "do", "vr", "za"];
 const DAGEN_LANG = ["zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"];
+const MAANDEN_LANG = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
+
+// ---------------------------------------------------------------------
+// Akkoordtermijn van de offerte (besluit Noah 13-12-2026): de vrijdag van de week ná de week waarin het rapport
+// is verstuurd (week = maandag t/m zondag). Valt die vrijdag op een Nederlandse feestdag, dan de eerstvolgende werkdag
+// (maandag t/m vrijdag, geen feestdag). Feestdagen volgens de Algemene termijnenwet: Nieuwjaarsdag, tweede Paasdag,
+// Hemelvaartsdag, tweede Pinksterdag, eerste en tweede Kerstdag, Koningsdag en 5 mei, plus Goede Vrijdag (besluit Noah 13-12-2026).
+// Los van Noahs eigen werkuren (inst.uren): dit is een termijn voor de klant.
+// ---------------------------------------------------------------------
+/** Paaszondag (Gregoriaanse kalender, anonieme rekenregel). */
+function paaszondag(jaar) {
+  const a = jaar % 19, b = Math.floor(jaar / 100), c = jaar % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const maand = Math.floor((h + l - 7 * m + 114) / 31), dag = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(jaar, maand - 1, dag);
+}
+/** Nederlandse feestdagen van een jaar, als dagSleutel ("2026-12-25"). */
+function feestdagen(jaar) {
+  const pasen = paaszondag(jaar);
+  const koning = new Date(jaar, 3, 27);
+  if (koning.getDay() === 0) koning.setDate(26);   // valt 27 april op zondag, dan zaterdag 26 april
+  return new Set([new Date(jaar, 0, 1), plusDagen(pasen, -2), plusDagen(pasen, 1), plusDagen(pasen, 39), plusDagen(pasen, 50), koning,
+    new Date(jaar, 4, 5), new Date(jaar, 11, 25), new Date(jaar, 11, 26)].map(dagSleutel));
+}
+function isFeestdag(d) { const x = begin(d); return feestdagen(x.getFullYear()).has(dagSleutel(x)); }
+function isKlantWerkdag(d) { const dag = new Date(d).getDay(); return dag >= 1 && dag <= 5 && !isFeestdag(d); }
+/** Uiterste akkoorddatum voor een rapport dat op `verstuurd` is verstuurd. */
+function akkoordDatum(verstuurd) {
+  const x = begin(verstuurd);
+  const totMaandag = (x.getDay() + 6) % 7;           // maandag = 0 … zondag = 6
+  let d = plusDagen(x, -totMaandag + 7 + 4);          // vrijdag van de week erna
+  while (!isKlantWerkdag(d)) d = plusDagen(d, 1);
+  return d;
+}
+function langeDatum(d) { const x = new Date(d); return `${DAGEN_LANG[x.getDay()]} ${x.getDate()} ${MAANDEN_LANG[x.getMonth()]}`; }
+/** Vult invulvelden als {akkoorddatum} in een mailtekst; onbekende velden blijven staan (dan ziet Noah ze). */
+function vulIn(tekst, velden) { return String(tekst).replace(/\{([a-z_]+)\}/g, (heel, naam) => velden[naam] != null ? String(velden[naam]) : heel); }
 
 function dagSleutel(d) { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; }
 function begin(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
@@ -456,7 +494,9 @@ function mails(l) {
   // Eerste zin van de AI-check ("Claude noemt je bij 0 van de 3 vragen."), als die er is.
   const aiZin = ((l.ai || "").match(/^[^.]*\d+ van de \d+[^.]*\./) || [""])[0].replace(/vragen\.$/, "klantvragen die ik stelde.").replace(/\((\d+) vragen?, elk/, "($1 klantvragen, elk");
   const gZin = googleMailZin(l.google);
-  return {
+  // Invulvelden voor alle mails. Het rapport gaat vandaag uit, tenzij het al verstuurd is.
+  const velden = { akkoorddatum: langeDatum(akkoordDatum(l.rapport_verstuurd_op || new Date())) };
+  const alle = {
     rapport: {
       onderwerp: `Je AI-Spiegel rapport voor ${bedrijf}`,
       tekst: `Hoi ${voornaam},\n\nBedankt voor je aanvraag! Ik heb ${site.replace(/^https?:\/\/(www\.)?|\/$/g, "")} helemaal doorgelicht.\n\n` +
@@ -465,8 +505,9 @@ function mails(l) {
           ? `De belangrijkste verbeterpunten:\n${o.regels.slice().sort((x, y) => y.prijs - x.prijs).slice(0, 3).map(x => `- ${x.naam}`).join("\n")}` +
             ((r.punten || []).length > 3 ? `\n(in totaal ${(r.punten || []).length} punten)` : "") + `\n\n` +
             `Ik regel het allemaal voor ${euro(o.prijs)} excl. btw, eenmalig${o.korting ? " (inclusief pakketkorting)" : ""}. ` +
-            (lever ? `Akkoord deze week? Dan is het uiterlijk ${DAGEN_LANG[lever.getDay()]} ${lever.getDate()}-${lever.getMonth() + 1} klaar. ` : `Na je akkoord is het binnen ${inst.termijn_uitvoering} werkdagen klaar. `) +
-            `Na 30 dagen krijg je een gratis herscan.\n\nZal ik beginnen? Reageer gewoon op deze mail.`
+            `Geef je uiterlijk {akkoorddatum} akkoord, dan gaan we direct van start. ` +
+            (lever ? `Bij een akkoord deze week is alles uiterlijk ${DAGEN_LANG[lever.getDay()]} ${lever.getDate()}-${lever.getMonth() + 1} klaar. ` : `Na je akkoord is het binnen ${inst.termijn_uitvoering} werkdagen klaar. `) +
+            `Na 30 dagen krijg je een gratis herscan.\n\nReageer gewoon op deze mail.`
           : `Er zijn geen grote verbeterpunten gevonden. Mooi! Heb je vragen, reageer gerust op deze mail.`) + ondertekening,
     },
     opvolgen: {
@@ -486,6 +527,8 @@ function mails(l) {
         `[VUL IN: wat de AI-check nu laat zien]\n\nWeet jij nog andere ondernemers die hier iets aan hebben? Ik help ze graag.` + ondertekening,
     },
   };
+  for (const m of Object.values(alle)) { m.onderwerp = vulIn(m.onderwerp, velden); m.tekst = vulIn(m.tekst, velden); }
+  return alle;
 }
 
 // =====================================================================
