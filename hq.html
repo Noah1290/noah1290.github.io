@@ -1251,13 +1251,31 @@ function toonPakket(id, p) {
         ${o.nieuw && o.oud !== undefined ? `<div class="klein" style="margin-top:6px">Nu: ${esc(o.oud || "(leeg)")}</div><pre>${esc(o.nieuw)}</pre>` : ""}
         ${o.vragen_aan_klant && o.vragen_aan_klant.length ? `<div class="melding oranje" style="margin-top:6px"><strong>Vraag de klant:</strong><ol style="margin:4px 0 0 20px">${o.vragen_aan_klant.map(v => `<li>${esc(v)}</li>`).join("")}</ol></div>` : ""}
         ${o.code ? `<pre class="code">${esc(o.code)}</pre>` : ""}
+        ${o.aangepast ? `<div class="klein" style="margin-top:4px">✏️ Aangepast door Noah (${esc(o.aangepast.op)} · ${esc(REDENEN[o.aangepast.reden_code] || "")})${(o.aangepast.meldingen || []).length ? `<br><span style="color:var(--rood)">Let op: ${o.aangepast.meldingen.map(esc).join(" ")}</span>` : ""}</div>` : ""}
         ${o.code || o.nieuw ? `<button class="licht klein" onclick="kopieerOnderdeel(${i}, this)">Kopieer</button>` : ""}
+        ${typeof o.nieuw === "string" && /^(titel|meta|thema-\d+)$/.test(o.id) ? `<button class="licht klein" onclick="pakketAanpassen('${id}', ${i})">Tekst aanpassen</button><div id="aanpas-${i}"></div>` : ""}
         ${o.controle && o.controle.length ? `<ul>${o.controle.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
       </div>`;
     }).join("")}
     <div class="rij"><button class="licht" onclick="downloadPakket()">Download alles (.txt)</button>
       <button class="licht" onclick="if(confirm('Nieuw pakket maken? Het oude wordt vervangen.')) maakPakket('${id}')">Opnieuw maken</button></div>`;
 }
+
+// v60: Noah past een tekst van de bouw-agent aan, met een reden (telt mee voor lesvoorstellen).
+window.pakketAanpassen = function (id, i) {
+  const o = window._pakket.onderdelen[i], vak = $("aanpas-" + i);
+  vak.innerHTML = `<textarea id="aanpas-tekst-${i}" style="width:100%;min-height:${o.id.startsWith("thema") ? 180 : 60}px">${esc(o.nieuw)}</textarea>
+    <div class="rij"><label class="klein">Waarom pas je het aan?</label> ${redenKeuze("", "aanpas-reden-" + i)}
+      <input id="aanpas-toelichting-${i}" placeholder="Toelichting (verplicht bij 'Anders')" style="flex:1;min-width:160px" maxlength="200">
+      <button class="klein" id="aanpas-opslaan-${i}">Opslaan</button></div><div class="klein" id="aanpas-melding-${i}"></div>`;
+  $("aanpas-opslaan-" + i).onclick = async () => {
+    const reden_code = $("aanpas-reden-" + i).value;
+    if (!reden_code) { $("aanpas-melding-" + i).textContent = "Kies eerst een reden."; return; }
+    try { const r = await api("pakket-tekst", { id, onderdeel: o.id, tekst: $("aanpas-tekst-" + i).value, reden_code, reden: $("aanpas-toelichting-" + i).value });
+      toonPakket(id, r.pakket); if (r.meldingen && r.meldingen.length) alert("Opgeslagen. Let op: " + r.meldingen.join(" ")); }
+    catch (e) { $("aanpas-melding-" + i).textContent = e.message; }
+  };
+};
 
 window.kopieerOnderdeel = function (i, knop) {
   const o = window._pakket.onderdelen[i];
@@ -1344,6 +1362,21 @@ window.intakeActie = async function (id, actie, extra = {}) {
   catch (e) { alert(e.message); }
 };
 
+// v60: Noah past een intakevraag aan, met een reden (telt mee voor lesvoorstellen).
+window.intakeVraagAanpassen = function (id, ronde, nr) {
+  const vak = $(`iv-${ronde}-${nr}`), huidig = vak.closest("li").querySelector("strong").textContent;
+  vak.innerHTML = `<input id="iv-tekst-${ronde}-${nr}" style="width:100%" maxlength="200">
+    <div class="rij"><label class="klein">Waarom?</label> ${redenKeuze("", `iv-reden-${ronde}-${nr}`)}
+      <input id="iv-toel-${ronde}-${nr}" placeholder="Toelichting (verplicht bij 'Anders')" style="flex:1;min-width:140px" maxlength="200">
+      <button class="klein" id="iv-op-${ronde}-${nr}">Opslaan</button></div><div class="klein" id="iv-mel-${ronde}-${nr}"></div>`;
+  $(`iv-tekst-${ronde}-${nr}`).value = huidig;
+  $(`iv-op-${ronde}-${nr}`).onclick = async () => {
+    const reden_code = $(`iv-reden-${ronde}-${nr}`).value;
+    if (!reden_code) { $(`iv-mel-${ronde}-${nr}`).textContent = "Kies eerst een reden."; return; }
+    try { toonIntake(id, await api("intake", { id, actie: "vraag_aanpassen", ronde, nr, vraag: $(`iv-tekst-${ronde}-${nr}`).value, reden_code, reden: $(`iv-toel-${ronde}-${nr}`).value })); }
+    catch (e) { $(`iv-mel-${ronde}-${nr}`).textContent = e.message; }
+  };
+};
 function toonIntake(id, d) {
   const vak = $("intakevak"); if (!vak) return;
   const i = d.intake;
@@ -1356,7 +1389,9 @@ function toonIntake(id, d) {
   const l = leads.find(x => x.id === id) || {};
   const [ot, ok] = OORDEEL[i.oordeel] || [i.oordeel, "blauw"];
   const ronde = (r) => `<details ${r.nr === i.actieve_ronde ? "open" : ""}><summary><strong>Ronde ${r.nr}</strong> (${r.vragen.length} vragen)${r.beantwoord_op ? ` · beantwoord ${esc(r.beantwoord_op)}` : r.verstuurd_op ? ` · verstuurd ${esc(r.verstuurd_op)}` : ""}</summary>
-    ${r.vragen.length ? `<ol style="margin:6px 0 0 20px">${r.vragen.map(v => `<li style="margin-bottom:8px"><strong>${esc(v.vraag)}</strong>
+    ${r.vragen.length ? `<ol style="margin:6px 0 0 20px">${r.vragen.map((v, nr) => `<li style="margin-bottom:8px"><strong>${esc(v.vraag)}</strong>
+      ${v.aangepast ? `<span class="klein"> ✏️ aangepast (${esc(REDENEN[v.aangepast.reden_code] || "")})</span>` : ""}
+      ${!r.verstuurd_op && !r.beantwoord_op ? `<button class="licht klein" onclick="intakeVraagAanpassen('${id}', ${r.nr}, ${nr})">Aanpassen</button><div id="iv-${r.nr}-${nr}"></div>` : ""}
       <div class="klein">${esc(v.waarom || "")}${v.keuzes.length ? ` · keuzes: ${v.keuzes.map(esc).join(" / ")}` : ""}${v.vervang ? ` · bij "weet ik niet": ${esc(v.vervang)}` : ""} · geen antwoord: ${esc(UITKOMST[v.bij_geen_antwoord] || v.bij_geen_antwoord)} · bij: ${esc(v.bron)}</div>
       ${v.antwoord ? `<div style="margin-top:4px">${v.antwoord.antwoord ? `“${esc(v.antwoord.antwoord)}”` : '<span class="klein">weet ik niet</span>'}${v.antwoord.vervang_antwoord ? ` · makkelijkere vraag: “${esc(v.antwoord.vervang_antwoord)}”` : ""} <span class="label">${esc(UITKOMST[v.antwoord.uitkomst] || v.antwoord.uitkomst)}</span></div>` : ""}</li>`).join("")}</ol>` : '<p class="klein">Geen vragen.</p>'}</details>`;
   const open = (i.wacht_op_noah || []).map((w, n) => ({ ...w, n })).filter(w => !w.afgehandeld_op);
@@ -1801,7 +1836,9 @@ async function toonProspect(id, d) {
     const per = Object.entries(p.ai.per || {}).map(([ai, x]) => `${ai === "chatgpt" ? "ChatGPT" : ai === "claude" ? "Claude" : esc(ai)}: ${x.genoemd} van ${x.van} keer genoemd, ${x.anderen} andere bedrijven`).join(" · ");
     vak.innerHTML = `<div class="kaart" style="margin-top:12px">
       <h3>${esc(p.naam)} <span class="klein">· ${esc(p.plaats)} · KvK ${esc(p.kvk)} · variant ${esc(p.variant)}</span></h3>
-      <p>Website: <code>${esc(p.website)}</code> <span class="klein">(gevonden via ${esc(p.website_via)}, bewijs: ${esc(p.website_bewijs)})</span></p>
+      <p>Website: <code>${esc(p.website)}</code> <span class="klein">(gevonden via ${esc(p.website_via)}, bewijs: ${esc(p.website_bewijs)})</span><br>
+        <span class="klein">Testbank (v59): is dit echt de site van dit bedrijf?</span>
+        <button class="licht klein" data-tbsite="ja">Juiste site</button> <button class="licht klein" data-tbsite="nee">Verkeerde site</button> <span class="klein" id="tbsite-melding"></span></p>
       <p>Vraag: “${esc(p.vraag)}” <span class="klein">(gemeten ${esc(p.gemeten_op)})</span><br>${per}</p>
       <p>Wél genoemd: ${p.ai.concurrenten.map(c => `${esc(c.naam)} <span class="klein">(${c.keer}×, ${esc(c.door.join(" en "))})</span>`).join(", ")}</p>
       <p>Kop op de kaart: <b>${p.kop === "chatgpt" ? "ChatGPT raadt …" : "AI-assistenten zoals ChatGPT …"}</b></p>
@@ -1820,6 +1857,12 @@ async function toonProspect(id, d) {
         if (u.html) vak2.appendChild(kaartFrame((await api("prospects?kaart=" + encodeURIComponent(id))).html));
       } catch (e) { alert(e.message); }
     };
+    document.querySelectorAll("[data-tbsite]").forEach(b => b.onclick = async () => {
+      $("tbsite-melding").textContent = "Bezig: site lezen en anoniem maken…";
+      try { const r = await api("testbank", { actie: "lead", sleutel: id, juist: b.dataset.tbsite === "ja" });
+        $("tbsite-melding").textContent = `In de testbank gezet (de code keurt hem nu: ${r.uitkomst === "GOEDGEKEURD" ? "goed" : "af"}).`; }
+      catch (e) { $("tbsite-melding").textContent = e.message; }
+    });
     $("prospect-opslaan").onclick = async () => {
       try { await api("prospects", { actie: "status", id, status: $("prospect-status").value }); laadLeads(); } catch (e) { alert(e.message); }
     };
@@ -1829,8 +1872,11 @@ async function laadLeren() {
   const vak = $("tab-leren");
   vak.innerHTML = `<h1>Leren</h1><p class="sub">Laden…</p>`;
   try {
-    const [d, bank, hw] = await Promise.all([api("leren" + (lerenAlles ? "?alles=1" : "")), api("voorbeeldbank").catch(() => null), api("handmatig", { actie: "stats" }).catch(() => null)]);
-    toonLeren(d);
+    const [d, bank, hw, tb, ls] = await Promise.all([api("leren" + (lerenAlles ? "?alles=1" : "")), api("voorbeeldbank").catch(() => null), api("handmatig", { actie: "stats" }).catch(() => null),
+      api("testbank").catch(e => ({ fout: e.message })), api("lessen").catch(e => ({ fout: e.message }))]);
+    toonLeren(d, tb && !tb.fout ? tb : null);
+    try { toonTestbank(tb); } catch (e) { $("testbankvak").innerHTML = `<div class="melding rood">Testbank: ${esc(e.message)}</div>`; }
+    try { toonLessen(ls); } catch (e) { $("lessenvak").innerHTML = `<div class="melding rood">Lessen: ${esc(e.message)}</div>`; }
     // Elk onderdeel apart: gaat er één mis, dan zie je de andere toch.
     try { if (bank) toonBank(bank); } catch (e) { $("tab-leren").insertAdjacentHTML("beforeend", `<div class="melding rood">Voorbeeldbank: ${esc(e.message)}</div>`); }
     try { if (hw) toonHandwerkStats(hw); } catch (e) { $("tab-leren").insertAdjacentHTML("beforeend", `<div class="melding rood">Wat de agents nog niet kunnen: ${esc(e.message)}</div>`); }
@@ -1884,7 +1930,103 @@ function toonHandwerkStats(hw) {
   const oud = $("handwerkstats"); if (oud) oud.outerHTML = html; else $("tab-leren").insertAdjacentHTML("beforeend", html);
   document.querySelectorAll("[data-hwklaar]").forEach(b => b.onclick = async () => { b.disabled = true; toonHandwerkStats(await api("handmatig", { actie: "afgehandeld", code: b.dataset.hwklaar })); });
 }
-function toonLeren(d) {
+// v60: redenen bij Noahs oordeel (zelfde lijst als src/lessen.js) en lesvoorstellen.
+const REDENEN = { te_lang: "Te lang", te_zakelijk: "Te zakelijk", klopt_niet: "Klopt niet", claim: "Claim (staat niet op de site)", toon: "Verkeerde toon", anders: "Anders" };
+const LES_STATUS = { wacht: ["wacht op jou", "oranje"], in_test: ["in de testbank", "blauw"], wacht_op_testbank: ["wacht op testgevallen", "oranje"], live: ["live", "groen"], gezakt: ["gezakt op de testbank", "rood"], afgewezen: ["afgewezen", "grijs"] };
+function redenKeuze(klasse, id = "") {
+  return `<select ${klasse ? `class="${klasse}"` : ""} ${id ? `id="${id}"` : ""} style="width:auto"><option value="">kies een reden…</option>${Object.entries(REDENEN).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>`;
+}
+function toonLessen(ls) {
+  const vak = $("lessenvak"); if (!vak) return;
+  if (!ls || ls.fout) { vak.innerHTML = `<h2>Lessen</h2><div class="melding rood">${esc((ls && ls.fout) || "Niet te laden.")}</div>`; return; }
+  const naam = { pakket: "Bouw-agent", intake: "Intake-agent", controle: "Controle-agent" };
+  const wacht = ls.voorstellen.filter(v => v.status === "wacht"), rest = ls.voorstellen.filter(v => v.status !== "wacht");
+  const tel = (a, r) => { const x = (ls.tellers[a] || {})[r]; return x ? `${x.sinds}${x.totaal !== x.sinds ? ` <span class="klein">(${x.totaal})</span>` : ""}` : "0"; };
+  vak.innerHTML = `<h2>Lessen <span class="klein">(redenen bij jouw oordeel en aanpassingen)</span></h2>
+    <div class="kaart">
+      <p class="klein">Kies je "Nee, dit was fout" of pas je een tekst aan, dan kies je een reden. Komt dezelfde reden ${ls.drempel}× terug bij dezelfde agent, dan krijg je een lesvoorstel.
+        Na jouw klik test de testbank de les eerst; alleen als hij minstens even goed scoort, gaat hij live. Agents passen nooit zelf hun regels aan.</p>
+      <div style="overflow-x:auto"><table><tr><th></th>${Object.entries(ls.redenen).map(([, v]) => `<th class="klein">${esc(v)}</th>`).join("")}</tr>
+        ${Object.keys(naam).map(a => `<tr><td><b>${naam[a]}</b></td>${Object.keys(ls.redenen).map(r => `<td>${tel(a, r)}</td>`).join("")}</tr>`).join("")}</table></div>
+      <p class="klein">Getal = sinds de laatste les (tussen haakjes: totaal).</p>
+      ${wacht.map(v => `<div class="kaart" style="margin:8px 0;border-left:4px solid var(--oranje)" data-les="${esc(v.id)}">
+        <strong>${naam[v.agent]}: ${v.aantal}× '${esc((ls.redenen[v.reden] || "").toLowerCase())}'</strong>
+        <p>Voorstel voor een extra regel in de opdracht: <i>"${esc(v.tekst)}"</i></p>
+        <div class="rij"><button class="klein les-ok">Goedkeuren</button><button class="licht klein les-nee">Niet nu</button></div></div>`).join("")}
+      ${rest.length ? `<details><summary class="klein">Eerdere lesvoorstellen (${rest.length})</summary><ul class="klein">${rest.slice(0, 15).map(v => { const [s, k] = LES_STATUS[v.status] || [v.status, "grijs"];
+        return `<li>${naam[v.agent]}, '${esc((ls.redenen[v.reden] || "").toLowerCase())}': <span class="label ${k}">${s}</span>${v.melding ? ` ${esc(v.melding)}` : ""}${v.uitslag ? ` (kandidaat ${v.uitslag.kandidaat.goed}/${v.uitslag.kandidaat.totaal}, live ${v.uitslag.live.goed}/${v.uitslag.live.totaal})` : ""}</li>`; }).join("")}</ul></details>` : ""}
+      ${Object.values(ls.anders || {}).some(x => x.length) ? `<details><summary class="klein">Jouw toelichtingen bij 'Anders'</summary><ul class="klein">${Object.entries(ls.anders).flatMap(([a, l]) => l.map(x => `<li>${naam[a] || esc(a)}: ${esc(x.tekst)}</li>`)).join("")}</ul></details>` : ""}
+    </div>`;
+  document.querySelectorAll(".les-ok").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await api("lessen", { actie: "goedkeuren", id: b.closest("[data-les]").dataset.les });
+      if (r.voorstel && r.voorstel.status === "wacht_op_testbank") alert("Goedgekeurd. De testbank kan het nog niet testen: " + r.voorstel.melding);
+      laadLeren(); } catch (e) { alert(e.message); b.disabled = false; }
+  });
+  document.querySelectorAll(".les-nee").forEach(b => b.onclick = async () => {
+    try { await api("lessen", { actie: "afwijzen", id: b.closest("[data-les]").dataset.les }); laadLeren(); } catch (e) { alert(e.message); }
+  });
+}
+// v59: testbank. Echte, anonieme gevallen als vaste tests per agent; een nieuwe opdracht gaat alleen live als hij minstens even goed scoort.
+const TB_UITLEG_GEWENST = { GOEDGEKEURD: "GOEDGEKEURD", MENS_NODIG: "MENS_NODIG", AFGEKEURD: "AFGEKEURD" };
+function testbankKnop(x, geval) {
+  if (!["pakket", "intake", "controle"].includes(x.agent)) return "";
+  if (geval) return `<p class="klein">🧪 In de testbank (gewenste uitkomst: <b>${esc(geval.gewenst)}</b>). <button class="licht klein tb-weg" data-geval="${esc(geval.id)}">Uit de testbank</button></p>`;
+  if (!x.heeft_ai) return `<p class="klein">🧪 Kan niet in de testbank: deze run is van vóór v59 (de AI-invoer is niet bewaard).</p>`;
+  // Standaard: bij "Klopt" de uitkomst van de agent; bij "Nee, dit was fout" kies je zelf.
+  const voor = (x.oordeel_noah && x.oordeel_noah.oordeel === "klopt") || !x.oordeel_nodig ? x.uitkomst : "";
+  return `<div class="rij" style="margin-top:8px"><span class="klein">🧪 Testbank: welke uitkomst was goed?</span>
+    <select class="tb-gewenst" style="width:auto"><option value="">kies…</option>${Object.keys(TB_UITLEG_GEWENST).map(u => `<option ${u === voor ? "selected" : ""}>${u}</option>`).join("")}</select>
+    <button class="licht klein tb-zet">Zet in testbank</button></div>
+    ${x.agent === "pakket" ? `<p class="klein">Bij de bouw-agent betekent GOEDGEKEURD: alle harde eisen in orde (lengtes, geen verzonnen getallen of claims, geen andere bedrijven, elk blok gevuld of eerlijk leeg). Smaak (te lang, te zakelijk) kan de code niet meten: daarvoor zijn de redenen bij je oordeel.</p>` : ""}`;
+}
+function toonTestbank(tb) {
+  const vak = $("testbankvak"); if (!vak) return;
+  if (!tb || tb.fout) { vak.innerHTML = `<h2>Testbank</h2><div class="melding rood">${esc((tb && tb.fout) || "Niet te laden.")}</div>`; return; }
+  const score = (s) => s && s.totaal ? `${s.goed} van ${s.totaal} goed (${Math.round(s.goed / s.totaal * 100)}%)` : "nog geen gevallen";
+  const t = tb.taak;
+  const rij = ([a, x]) => `<tr data-tbagent="${a}"><td><b>${esc(x.naam)}</b><div class="klein">${x.gevallen} ${x.gevallen === 1 ? "geval" : "gevallen"}</div></td>
+    <td>${score(x.code)}${x.code.fout.length ? `<details><summary class="klein">${x.code.fout.length} fout</summary><ul class="klein">${x.code.fout.map(f => `<li>gewenst ${esc(f.gewenst)}, nu ${esc(f.uitkomst)}${(f.eisen || []).length ? ": " + f.eisen.map(e => esc(e.eis) + (e.waarom ? ` (${esc(e.waarom)})` : "")).join("; ") : ""}</li>`).join("")}</ul></details>` : ""}</td>
+    <td class="klein">${x.live ? `live: <b>${esc(x.live)}</b>${x.kandidaat ? `<br>kandidaat: <b>${esc(x.kandidaat)}</b>` : "<br>geen kandidaat"}` : "alleen code"}</td>
+    <td class="klein">${x.uitslag ? `Laatste testrun (${esc(x.uitslag.op)}):<br>kandidaat ${score(x.uitslag.kandidaat)}<br>live ${score(x.uitslag.live)}${!x.uitslag.actueel ? "<br><i>(kandidaat is sindsdien veranderd)</i>" : ""}` : ""}</td>
+    <td>${x.kandidaat && x.gevallen ? `<button class="licht klein tb-start" ${t && t.status === "bezig" ? "disabled" : ""} title="±${x.raming.aanroepen} AI-aanroepen, ±€${(x.raming.cent / 100).toFixed(2)}">Test kandidaat</button>` : ""}
+      ${x.uitslag && x.uitslag.actueel && x.kandidaat ? (x.uitslag.mag_live ? `<button class="klein tb-live">Kandidaat live zetten</button>` : `<span class="label rood">scoort lager: kan niet live</span>`) : ""}
+      ${x.kandidaat ? `<button class="licht klein tb-weg-kandidaat">Kandidaat weggooien</button>` : ""}</td></tr>`;
+  vak.innerHTML = `<h2>Testbank <span class="klein">(echte, anonieme gevallen als vaste tests)</span></h2>
+    <div class="kaart">
+      <p class="klein">Jij zet runs in de testbank (bij de runs hieronder, of bij een bedrijf in tab Leads). De <b>score</b> toetst de bewaarde antwoorden met de regels van nu (gratis).
+        Een nieuwe opdracht (<b>kandidaat</b>) draait op dezelfde gevallen naast de live opdracht; hij kan alleen live als hij minstens even veel gevallen goed heeft. Agents passen nooit zelf hun opdracht aan.</p>
+      ${t && t.status === "bezig" ? `<div class="melding">Testrun ${esc(tb.agents[t.agent].naam)} bezig: ${t.gedaan} van ${t.totaal} gevallen${t.limiet ? " (daglimiet bereikt, gaat morgen verder)" : ""}. <button class="licht klein" id="tb-stop">Stop</button></div>` : ""}
+      <table style="width:100%">${Object.entries(tb.agents).map(rij).join("")}</table>
+      <p class="klein">Testruns lopen via de cron (elke 10 minuten ${3} gevallen), max. ${tb.max_per_dag} AI-aanroepen per dag.
+        <button class="licht klein" id="tb-export">Download testbank (voor de repo)</button></p>
+    </div>`;
+  document.querySelectorAll(".tb-start").forEach(b => b.onclick = async () => {
+    const a = b.closest("[data-tbagent]").dataset.tbagent, x = tb.agents[a];
+    if (!confirm(`Kandidaat (${x.kandidaat}) en live (${x.live}) draaien op ${x.gevallen} gevallen: ±${x.raming.aanroepen} AI-aanroepen, ±€${(x.raming.cent / 100).toFixed(2)}. Starten?`)) return;
+    try { await api("testbank", { actie: "start", agent: a }); laadLeren(); } catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll(".tb-live").forEach(b => b.onclick = async () => {
+    const a = b.closest("[data-tbagent]").dataset.tbagent;
+    if (!confirm(`De kandidaat-opdracht van de ${tb.agents[a].naam} live zetten? Je akkoord wordt vastgelegd.`)) return;
+    try { await api("testbank", { actie: "live", agent: a }); laadLeren(); } catch (e) { alert(e.message); }
+  });
+  // Uitslag bekeken: dan verdwijnt het punt uit "Wacht op jou".
+  for (const [a, x] of Object.entries(tb.agents)) if (x.uitslag && !x.uitslag.gezien) api("testbank", { actie: "gezien", agent: a }).catch(() => {});
+  document.querySelectorAll(".tb-weg-kandidaat").forEach(b => b.onclick = async () => {
+    const a = b.closest("[data-tbagent]").dataset.tbagent;
+    if (!confirm(`De kandidaat (${tb.agents[a].kandidaat}) weggooien? De live opdracht blijft zoals hij is.`)) return;
+    try { await api("testbank", { actie: "kandidaat_weg", agent: a }); laadLeren(); } catch (e) { alert(e.message); }
+  });
+  if ($("tb-stop")) $("tb-stop").onclick = async () => { try { await api("testbank", { actie: "stop" }); laadLeren(); } catch (e) { alert(e.message); } };
+  $("tb-export").onclick = async () => {
+    try { const d = await api("testbank?export=1");
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(d.gevallen, null, 1)], { type: "application/json" }));
+      a.download = "gevallen.json"; a.click(); } catch (e) { alert(e.message); }
+  };
+}
+function toonLeren(d, tb) {
+  const inBank = new Map(((tb && tb.gevallen) || []).map(g => [g.bron, g]));
   const t = d.telling || {};
   const open = Object.values(t).reduce((s, x) => s + x.te_beoordelen, 0);
   $("teller-leren").textContent = open || "";
@@ -1895,6 +2037,8 @@ function toonLeren(d) {
     <div class="raster">${Object.keys(AGENT_NAAM).map(a => { const x = t[a] || { totaal: 0, te_beoordelen: 0, beoordeeld: 0, branches: {} };
       return `<div class="kaart tegel"><div class="getal">${x.totaal}</div><div class="lbl">${AGENT_NAAM[a]}<br>${x.te_beoordelen} te beoordelen · ${x.beoordeeld} beoordeeld<br>
         <span class="klein">${Object.entries(x.branches).map(([b, n]) => `${esc(b)}: ${n}`).join(" · ") || "nog geen branches"}</span></div></div>`; }).join("")}</div>
+    <div id="lessenvak"></div>
+    <div id="testbankvak"></div>
     <div id="bankvak"></div>
     <h2>Runs</h2>
     <p><label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="leren-alles" style="width:auto;margin:0" ${lerenAlles ? "checked" : ""}> Ook goedgekeurde en al beoordeelde runs tonen</label></p>
@@ -1904,17 +2048,31 @@ function toonLeren(d) {
       <p class="klein">${esc(x.sector.branche || "onbekende branche")} · ${esc(x.sector.plaats)} · versie ${esc(x.versie)} · ${esc(x.model)} · ${esc(x.gemaakt_op)}</p>
       <p><b>Waarom:</b> ${esc(x.reden || "-")}</p>
       ${dossierInhoud(x)}
-      ${x.oordeel_noah ? `<p>Jouw oordeel: <b>${esc(d.opties[x.oordeel_noah.oordeel])}</b>${x.oordeel_noah.reden ? ` (${esc(x.oordeel_noah.reden)})` : ""}</p>`
+      ${x.oordeel_noah ? `<p>Jouw oordeel: <b>${esc(d.opties[x.oordeel_noah.oordeel])}</b>${x.oordeel_noah.reden_code ? ` · ${esc(REDENEN[x.oordeel_noah.reden_code] || x.oordeel_noah.reden_code)}` : ""}${x.oordeel_noah.reden ? ` (${esc(x.oordeel_noah.reden)})` : ""}</p>`
         : x.oordeel_nodig ? `<p><b>Had de agent gelijk?</b></p>
-          <input class="leren-reden" placeholder="Korte reden (mag leeg). Geen namen van klanten." style="width:100%" maxlength="300">
+          <div class="rij"><label class="klein">Bij "Nee, dit was fout": waarom?</label> ${redenKeuze("leren-redencode")}</div>
+          <input class="leren-reden" placeholder="Toelichting (verplicht bij 'Anders'). Geen namen van klanten." style="width:100%" maxlength="300">
           <div style="margin-top:8px">${Object.entries(d.opties).map(([k, v]) => `<button class="leren-oordeel" data-oordeel="${k}" title="${esc(OORDEEL_UITLEG[k])}">${esc(v)}</button> `).join("")}</div>
           <p class="klein">${Object.entries(OORDEEL_UITLEG).map(([k, v]) => `<b>${esc(d.opties[k])}</b>: ${esc(v)}`).join("<br>")}</p>` : ""}
+      ${testbankKnop(x, inBank.get(x.id))}
     </div>`).join("")}`;
   $("leren-alles").onchange = (e) => { lerenAlles = e.target.checked; laadLeren(); };
+  document.querySelectorAll(".tb-zet").forEach(b => b.onclick = async () => {
+    const kaart = b.closest("[data-dossier]"), gewenst = kaart.querySelector(".tb-gewenst").value;
+    if (!gewenst) { alert("Kies eerst welke uitkomst goed was."); return; }
+    b.disabled = true;
+    try { await api("testbank", { actie: "toevoegen", dossier: kaart.dataset.dossier, gewenst }); laadLeren(); } catch (e) { alert(e.message); b.disabled = false; }
+  });
+  document.querySelectorAll(".tb-weg").forEach(b => b.onclick = async () => {
+    if (!confirm("Dit geval uit de testbank halen?")) return;
+    try { await api("testbank", { actie: "verwijder", id: b.dataset.geval }); laadLeren(); } catch (e) { alert(e.message); }
+  });
   document.querySelectorAll(".leren-oordeel").forEach(b => b.onclick = async () => {
     const kaart = b.closest("[data-dossier]");
     b.disabled = true;
-    try { await api("leren", { id: kaart.dataset.dossier, oordeel: b.dataset.oordeel, reden: kaart.querySelector(".leren-reden").value }); laadLeren(); }
+    const reden_code = kaart.querySelector(".leren-redencode").value;
+    if (b.dataset.oordeel === "fout" && !reden_code) { alert("Kies eerst een reden (te lang, te zakelijk, klopt niet, claim, toon of anders)."); b.disabled = false; return; }
+    try { await api("leren", { id: kaart.dataset.dossier, oordeel: b.dataset.oordeel, reden: kaart.querySelector(".leren-reden").value, ...(b.dataset.oordeel === "fout" ? { reden_code } : {}) }); laadLeren(); }
     catch (e) { alert(e.message); b.disabled = false; }
   });
 }
