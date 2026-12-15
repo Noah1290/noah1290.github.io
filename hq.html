@@ -84,6 +84,20 @@
     .blok.telaat { background: var(--rood-licht); }
     .blok strong { display: block; color: var(--donker); }
 
+    /* Agent-chat (v64) */
+    .chat { max-width: 760px; }
+    .chat .dagkop { text-align: center; color: var(--grijs); font-size: 0.8rem; margin: 18px 0 8px; }
+    .chat .bericht { background: var(--wit); border: 1px solid var(--rand); border-left: 4px solid var(--rand); border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; overflow-wrap: anywhere; }
+    .chat .bericht.mislukt { border-left-color: var(--rood); }
+    .chat .bericht.ligt { border-left-color: var(--oranje); }
+    .chat .bericht.opvallend { border-left-color: var(--blauw); }
+    .chat .bericht.overleg { border-left-color: var(--accent); }
+    .chat .bericht.opgelost { opacity: 0.65; }
+    .chat .bkop { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-bottom: 2px; }
+    .chat .punt { border-top: 1px solid var(--rand); margin-top: 8px; padding-top: 8px; }
+    .chat .nieuwlijn { text-align: center; color: var(--accent); font-size: 0.8rem; font-weight: 700; margin: 12px 0; }
+    .afdelingen { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+
     /* Tabel aanvragen */
     table { width: 100%; border-collapse: collapse; }
     th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--rand); vertical-align: top; font-size: 0.9rem; }
@@ -186,6 +200,7 @@
   <nav id="menu">
     <div class="logo">Ondrix <span>HQ</span></div>
     <button data-tab="vandaag" class="actief">☀️ Vandaag</button>
+    <button data-tab="chat">💬 Agent-chat <span class="teller" id="teller-chat"></span></button>
     <button data-tab="planning">🗓️ Planning</button>
     <button data-tab="aanvragen">📥 Aanvragen <span class="teller" id="teller-nieuw"></span></button>
     <button data-tab="afspraken">🤝 Afspraken</button>
@@ -201,6 +216,7 @@
   </nav>
   <main>
     <section id="tab-vandaag"></section>
+    <section id="tab-chat" class="verborgen"></section>
     <section id="tab-planning" class="verborgen"></section>
     <section id="tab-aanvragen" class="verborgen"></section>
     <section id="tab-afspraken" class="verborgen"></section>
@@ -1638,6 +1654,7 @@ function alles() {
 async function laden() {
   const [a, b, c, k, ib] = await Promise.all([api("leads"), api("afspraken"), api("instellingen"), api("kosten").catch(() => null), api("inbox").catch(() => null)]);
   kosten = k; inbox = ib;
+  laadChat(true);   // v64: niet op wachten; mislukt het, dan werkt de rest gewoon
   leads = a.leads || [];
   afspraken = b.afspraken || [];
   // Opgeslagen instellingen over de standaard heen leggen (zo komen nieuwe velden er vanzelf bij).
@@ -1658,6 +1675,88 @@ const OORDEEL_UITLEG = {
   weet_niet: "Je kunt het niet beoordelen. Ook prima: dan leert de agent van de nameting.",
 };
 let lerenAlles = false;
+
+// =====================================================================
+// AGENT-CHAT (v64): de manager-agent meldt wat mislukt, blijft liggen of opvalt, en houdt elke ochtend een werkoverleg.
+// Alles komt uit de worker (src/kantoor.js). Wat je moet doen, staat in "Wacht op jou"; hier lees je wat er gebeurt en waarom.
+// =====================================================================
+let chat = null, chatFout = "";
+const GROEP_LABEL = { mislukt: "rood", ligt: "oranje", opvallend: "grijs" };
+const chatOpen = () => !$("tab-chat").classList.contains("verborgen");
+async function laadChat(stil) {
+  try { chat = await api("kantoor"); chatFout = ""; }
+  catch (e) { chatFout = e.message; }
+  $("teller-chat").textContent = chat && chat.ongelezen ? chat.ongelezen : "";
+  if (!stil || chatOpen()) toonChat();
+}
+function chatKnop(m) {
+  if (!m.lead && !m.tab) return "";
+  const knop = m.lead ? { lead: m.lead, blok: m.blok } : { tab: m.tab };
+  return `<button class="licht klein chatknop" data-knop="${esc(JSON.stringify(knop))}">${m.lead ? "Open klant" : "Bekijk"}</button>`;
+}
+function chatPunt(m) {
+  return `<div class="punt"><div class="bkop"><strong>${esc(chat.namen[m.agent] || m.agent)}</strong>
+      <span class="label ${GROEP_LABEL[m.groep] || "grijs"}">${esc(chat.groepen[m.groep] || "")}</span>${m.opgelost ? '<span class="label groen">✓ Niet meer actueel</span>' : ""}</div>
+    <div>${esc(m.tekst)}</div>${m.opgelost ? "" : `<div style="margin-top:6px">${chatKnop(m)}</div>`}</div>`;
+}
+function chatBericht(b) {
+  const tijd = new Date(b.op).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+  const punten = b.punten || [];
+  return `<div class="bericht ${esc(b.soort === "melding" ? b.groep : "overleg")} ${b.soort === "melding" && b.opgelost ? "opgelost" : ""}">
+    <div class="bkop"><strong>${esc(chat.namen[b.agent] || b.agent)}</strong><span class="klein">${tijd}${b.soort === "overleg" ? " · werkoverleg" : ""}</span>
+      ${b.soort === "melding" ? `<span class="label ${GROEP_LABEL[b.groep] || "grijs"}">${esc(chat.groepen[b.groep] || "")}</span>${b.opgelost ? '<span class="label groen">✓ Niet meer actueel</span>' : ""}` : ""}</div>
+    <div>${esc(b.tekst)}</div>
+    ${b.soort === "melding" && !b.opgelost ? `<div style="margin-top:6px">${chatKnop(b)}</div>` : ""}
+    ${punten.map(chatPunt).join("")}${b.meer ? `<p class="klein" style="margin-top:8px">En nog ${b.meer}.</p>` : ""}</div>`;
+}
+function toonChat() {
+  const el = $("tab-chat");
+  const kop = `<h1>Agent-chat</h1><p class="sub">Wat er gebeurt en waarom. Wat jij moet doen, staat in "Wacht op jou".</p>`;
+  if (!chat || !Array.isArray(chat.berichten)) {
+    el.innerHTML = kop + (chatFout ? `<div class="melding rood">De chat kon niet geladen worden: ${esc(chatFout)}</div>` : `<p class="klein">Laden…</p>`);
+    return;
+  }
+  // Nieuwste dag bovenaan, en binnen een dag ook het nieuwste eerst: op de telefoon zie je meteen het laatste nieuws.
+  let dag = "", lijn = false; const regels = [];
+  const nieuwste = [...chat.berichten].reverse();
+  for (const b of nieuwste) {
+    if (!lijn && b.op <= chat.gelezen_tot) { lijn = true; if (b !== nieuwste[0]) regels.push(`<div class="nieuwlijn">↑ Nieuw sinds je vorige bezoek</div>`); }
+    const d = dagSleutel(b.op);
+    if (d !== dag) { dag = d; regels.push(`<div class="dagkop">${d === dagSleutel(new Date()) ? "Vandaag" : esc(langeDatum(b.op))}</div>`); }
+    regels.push(chatBericht(b));
+  }
+  const stand = (a) => a.mislukt ? ["rood", `${a.mislukt} mislukt`] : a.ligt ? ["oranje", `${a.ligt} blijft liggen`] : a.opvallend ? ["oranje", `${a.opvallend} valt op`] : ["groen", "in orde"];
+  el.innerHTML = `${kop}
+    ${chatFout ? `<div class="melding oranje">Verversen lukte niet (${esc(chatFout)}). Je ziet de vorige stand.</div>` : ""}
+    <div class="afdelingen">${chat.afdelingen.map(a => `<span class="label ${stand(a)[0]}">${esc(a.naam)}: ${stand(a)[1]}</span>`).join("")}</div>
+    <div class="rij" style="margin-bottom:10px"><button class="licht klein" id="chat-nu">Nu rondkijken</button>
+      <span class="klein">${chat.draait ? "De manager kijkt elk uur rond. Het werkoverleg staat elke ochtend om 08:00 klaar." : "De manager heeft de afgelopen uren niet rondgekeken. Net gedeployd? Dan begint hij binnen een uur."}</span></div>
+    <div class="chat">${regels.join("") || `<div class="kaart"><p>Nog geen berichten. Het eerste werkoverleg komt binnen een uur, of druk op "Nu rondkijken".</p></div>`}
+    ${chat.ouder ? `<button class="licht" id="chat-ouder">Oudere berichten</button>` : ""}</div>`;
+  el.querySelectorAll(".chatknop").forEach(k => k.onclick = () => {
+    const knop = JSON.parse(k.dataset.knop);
+    if (knop.lead && !leads.some(l => l.id === knop.lead)) { alert("Deze aanvraag staat niet (meer) in je lijst. Klik op Verversen."); return; }
+    inboxGa(knop);
+  });
+  $("chat-nu").onclick = async () => {
+    $("chat-nu").disabled = true; $("chat-nu").textContent = "Bezig met rondkijken…";
+    try { const r = await api("kantoor", { actie: "nu" }); chat = r; chatFout = ""; if (!r.ronde.berichten) alert("Rondgekeken: geen nieuwe meldingen."); }
+    catch (e) { chatFout = e.message; }
+    toonChat(); chatGelezen();
+  };
+  if ($("chat-ouder")) $("chat-ouder").onclick = async () => {
+    $("chat-ouder").disabled = true;
+    try { const o = await api("kantoor?voor=" + encodeURIComponent(chat.ouder)); chat.berichten = [...o.berichten, ...chat.berichten]; chat.ouder = o.ouder; toonChat(); }
+    catch (e) { alert(e.message); $("chat-ouder").disabled = false; }
+  };
+}
+/** Alles wat nu in beeld staat is gelezen. De streep "nieuw" blijft staan tot je de tab opnieuw opent. */
+async function chatGelezen() {
+  if (!chat || !chat.berichten || !chat.berichten.length) return;
+  const tot = chat.berichten[chat.berichten.length - 1].op;
+  $("teller-chat").textContent = "";
+  if (tot > chat.gelezen_tot) { try { await api("kantoor", { actie: "gelezen", tot }); } catch { /* volgende keer opnieuw */ } }
+}
 
 // =====================================================================
 // LEADS (v51): lead-agent. KvK-lijst inlezen → kostenraming → Start → onderzoek (Cron) → pijplijn.
@@ -2131,6 +2230,7 @@ document.querySelectorAll("nav [data-tab]").forEach(b => b.addEventListener("cli
   document.querySelectorAll("nav [data-tab]").forEach(x => x.classList.toggle("actief", x === b));
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("verborgen", s.id !== "tab-" + b.dataset.tab));
   if (b.dataset.tab === "leren") laadLeren();
+  if (b.dataset.tab === "chat") { toonChat(); laadChat().then(chatGelezen); }
   if (b.dataset.tab === "leads") laadLeads();   // pas laden als je de tab opent (scheelt opslag-leesacties)
   if (b.dataset.tab === "instellingen" && !koppel) laadAlarm();   // verse stand van het alarm (bijv. net de bot-sleutel gezet)
   $("huidigtab").textContent = b.firstChild.textContent.trim();
