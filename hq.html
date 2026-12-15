@@ -128,6 +128,7 @@
     .onderdeel pre.code { font-family: ui-monospace, Menlo, monospace; font-size: 0.78rem; max-height: 220px; overflow: auto; }
     .onderdeel ul { margin: 6px 0 0 18px; font-size: 0.82rem; color: var(--grijs); }
     .paneel pre { white-space: pre-wrap; background: var(--achtergrond); border: 1px solid var(--rand); border-radius: 8px; padding: 12px; font: inherit; font-size: 0.88rem; }
+    .tabjes .gekozen { border-color: var(--accent); color: var(--accent); }
     .tabjes { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
 
     /* Sites */
@@ -409,7 +410,7 @@ function taken() {
       lijst.push({ ...basis, soort: "rapport", titel: "Rapport + offerte sturen", minuten: inst.vaste_minuten.rapport,
                    start: aangevraagd, deadline: plusWerkdagen(aangevraagd, inst.termijn_rapport) });
     } else if (l.status === "rapport_verstuurd" || l.status === "offerte_verstuurd") {
-      const sinds = begin(l.rapport_verstuurd_op || l.bijgewerkt || l.tijd);
+      const sinds = begin(l.opgevolgd_op || l.rapport_verstuurd_op || l.bijgewerkt || l.tijd);   // v66: na een opvolgmail telt het wachten opnieuw
       const start = plusWerkdagen(sinds, inst.opvolgen_na);
       lijst.push({ ...basis, soort: "opvolgen", titel: "Opvolgen: bellen of mailen", minuten: inst.vaste_minuten.opvolgen,
                    start, deadline: plusWerkdagen(start, 1) });
@@ -1196,6 +1197,9 @@ window.openLead = function (id) {
     <div class="tabjes">${Object.keys(m).map(k => `<button class="licht klein" data-mail="${k}">${{ rapport: "Rapport + offerte", opvolgen: "Opvolgen", oplevering: "Oplevering" }[k]}</button>`).join("")}</div>
     <div id="mailvak"></div>
 
+    <h2>Logboek <span class="klein">(wat heb je goedgekeurd en verstuurd?)</span></h2>
+    <div id="logboekvak"><p class="klein">Laden…</p></div>
+
     <h2>Gegevens</h2>
     <form id="leadform" class="raster" style="grid-template-columns:1fr 1fr">
       <label>Status<select name="status">${Object.entries(STATUS).map(([k, [t]]) => `<option value="${k}" ${k === (l.status || "nieuw") ? "selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -1207,22 +1211,18 @@ window.openLead = function (id) {
         <button type="button" class="licht" id="verwijderLead">Verwijderen</button></div>
     </form>
     </div>`;
+  openKlant = id;
+  akkoordWacht = laadAkkoord(id);   // v66: eerst starten, pakket en nameting wachten hierop
   laadPakket(id);
   laadIntake(id);
   laadControle(id);
   laadNameting(id);
   laadHandmatig(id);
-  const toonMail = (k) => {
-    const x = m[k];
-    $("mailvak").innerHTML = `<p class="klein">Onderwerp: <strong>${esc(x.onderwerp)}</strong></p><pre>${esc(x.tekst)}</pre>
-      <div class="rij" style="margin-top:8px">
-        <button class="klein" id="kopieerMail">Kopieer tekst</button>
-        ${l.email ? `<a class="knop licht klein" href="mailto:${esc(l.email)}?subject=${encodeURIComponent(x.onderwerp)}&body=${encodeURIComponent(x.tekst)}">Open in Mail</a>` : ""}
-      </div>`;
-    $("kopieerMail").onclick = () => navigator.clipboard.writeText(x.tekst).then(() => $("kopieerMail").textContent = "Gekopieerd ✓");
-  };
+  const toonMail = (k) => { mailSoort = k; document.querySelectorAll("[data-mail]").forEach(b => b.classList.toggle("gekozen", b.dataset.mail === k)); mailVak("mailvak", id, k, { onderwerp: m[k].onderwerp, tekst: m[k].tekst }); };
+  akkoordWacht.then(() => { if (openKlant === id) { toonMail(mailSoort); toonLogboek(); } });
   document.querySelectorAll("[data-mail]").forEach(b => b.onclick = () => toonMail(b.dataset.mail));
-  toonMail(l.status === "opgeleverd" ? "oplevering" : ["rapport_verstuurd", "offerte_verstuurd"].includes(l.status) ? "opvolgen" : ["akkoord", "in_uitvoering"].includes(l.status) ? "oplevering" : "rapport");
+  mailSoort = (l.status === "opgeleverd" ? "oplevering" : ["rapport_verstuurd", "offerte_verstuurd"].includes(l.status) ? "opvolgen" : ["akkoord", "in_uitvoering"].includes(l.status) ? "oplevering" : "rapport");
+  $("mailvak").innerHTML = '<p class="klein">Laden…</p>';
   $("leadform").addEventListener("submit", async (e) => {
     e.preventDefault();
     const wijzig = Object.fromEntries(new FormData(e.target));
@@ -1236,18 +1236,115 @@ window.openLead = function (id) {
 };
 
 // =====================================================================
+// GOEDKEUREN (v66): niets naar buiten zonder dat Noah die precieze tekst goedkeurde. De worker (src/akkoord.js) bewaakt het.
+// =====================================================================
+let akkoord = null, akkoordFout = "", akkoordWacht = Promise.resolve(), openKlant = "", mailSoort = "rapport";
+const mailConcept = {};   // wat je typte maar nog niet goedkeurde, per klant en soort (tot je de pagina sluit)
+const HOE = { mail: "per mail", telefoon: "telefonisch", app: "via een appje", persoonlijk: "persoonlijk" };
+const netjes = (d) => ({ ...d, mails: d.mails || {}, goed: d.goed || [], vervallen: d.vervallen || [], onderdelen: d.onderdelen || {}, log: d.log || [], klant: d.klant || null });
+async function laadAkkoord(id) {
+  akkoord = null; akkoordFout = "";
+  try { const d = netjes(await api("akkoord?id=" + encodeURIComponent(id))); if (openKlant === id) akkoord = d; }
+  catch (e) { if (openKlant === id) akkoordFout = e.message; }
+}
+/** Iets goedkeuren, intrekken of als verstuurd melden. Geeft true als het lukte. */
+async function akkoordActie(id, actie, extra = {}) {
+  try {
+    let d = await api("akkoord", { id, actie, ...extra });
+    if (d.waarschuwing) { if (!confirm(d.waarschuwing + "\n\nToch goedkeuren?")) return false; d = await api("akkoord", { id, actie, ...extra, toch: true }); }
+    if (openKlant === id) { akkoord = netjes(d); toonLogboek(); }
+    return true;
+  } catch (e) { alert(e.message); return false; }
+}
+const opSlot = () => `<div class="melding rood">De goedkeuringen konden niet geladen worden${akkoordFout ? ` (${esc(akkoordFout)})` : ""}. Ververs de pagina; tot die tijd kun je niets kopiëren.</div>`;
+
+/** Een mail: lezen/aanpassen → goedkeuren → kopiëren of openen → "Ik heb hem verstuurd". Ook voor het verslag van de nameting. */
+function mailVak(vak, id, soort, { onderwerp, tekst, merk = "" }) {
+  const el = $(vak); if (!el) return;
+  if (!akkoord) { el.innerHTML = opSlot(); return; }
+  const l = leads.find(x => x.id === id) || {}, sleutel = `${id}|${soort}|${merk}`, sjabloon = `${onderwerp}\n${tekst}`;
+  const opnieuw = () => mailVak(vak, id, soort, { onderwerp, tekst, merk });
+  const a = akkoord.mails[soort] && (!merk || akkoord.mails[soort].merk === merk) ? akkoord.mails[soort] : null, c = mailConcept[sleutel];
+  const vervallen = !!a && !a.verstuurd_op && a.sjabloon !== sjabloon;   // bijvoorbeeld een andere prijs of datum
+  if (a && !c && !vervallen) {
+    el.innerHTML = `<div class="melding groen">${a.verstuurd_op ? `✓ Verstuurd op ${esc(a.verstuurd_op)} (goedgekeurd op ${esc(a.goed_op)})` : `✓ Goedgekeurd op ${esc(a.goed_op)}. Verstuur hem nu zelf.`}</div>
+      <p class="klein">Onderwerp: <strong>${esc(a.onderwerp)}</strong></p><pre>${esc(a.tekst)}</pre>
+      <div class="rij" style="margin-top:8px">${a.verstuurd_op ? (soort === "verslag" ? "" : `<button class="licht klein m-nieuw">Nieuwe versie maken</button>`)
+        : `<button class="klein m-kopie">Kopieer tekst</button>
+        ${l.email ? `<a class="knop licht klein" href="mailto:${esc(l.email)}?subject=${encodeURIComponent(a.onderwerp)}&body=${encodeURIComponent(a.tekst)}">Open in Mail</a>` : ""}
+        <button class="klein m-verstuurd">Ik heb hem verstuurd</button><button class="licht klein m-intrekken">Toch aanpassen</button>`}</div>`;
+    const knop = (k, f) => { const x = el.querySelector(k); if (x) x.onclick = async () => { x.disabled = true; await f(x); x.disabled = false; }; };
+    knop(".m-kopie", (x) => navigator.clipboard.writeText(a.tekst).then(() => { x.textContent = "Gekopieerd ✓"; }));
+    knop(".m-nieuw", () => { mailConcept[sleutel] = { onderwerp, tekst }; opnieuw(); });
+    knop(".m-intrekken", async () => { if (await akkoordActie(id, "mail_intrekken", { soort })) { mailConcept[sleutel] = { onderwerp: a.onderwerp, tekst: a.tekst }; opnieuw(); } });
+    knop(".m-verstuurd", async () => {
+      if (soort === "verslag") { await nametingActie(id, "verstuurd"); await laadAkkoord(id); await laadNameting(id); toonLogboek(); return; }
+      if (!await akkoordActie(id, "mail_verstuurd", { soort, onderwerp: a.onderwerp, tekst: a.tekst })) return;
+      await laden(); if (openKlant === id) openLead(id);   // status en datum zijn nu ook bijgewerkt
+    });
+    return;
+  }
+  const x = c || { onderwerp, tekst };
+  el.innerHTML = `${vervallen ? `<div class="melding oranje">Je goedkeuring van ${esc(a.goed_op)} geldt niet meer: er is iets veranderd, bijvoorbeeld een prijs of datum. Lees de mail opnieuw.
+      <div class="rij" style="margin-top:6px"><button class="licht klein m-vorige">Zet mijn vorige tekst terug</button></div></div>` : ""}
+    <p class="klein">Lees de tekst en pas hem aan als dat nodig is. Na je goedkeuring kun je hem kopiëren en versturen.</p>
+    <label class="klein">Onderwerp<input class="m-onderwerp" maxlength="200" value="${esc(x.onderwerp)}"></label>
+    <label class="klein">Tekst<textarea class="m-tekst" style="min-height:260px" maxlength="5000">${esc(x.tekst)}</textarea></label>
+    <div class="rij" style="margin-top:8px"><button class="klein m-goed">Goedkeuren</button>${c ? `<button class="licht klein m-terug">Terug naar de standaardtekst</button>` : ""}</div>`;
+  const o = el.querySelector(".m-onderwerp"), t = el.querySelector(".m-tekst");
+  o.oninput = t.oninput = () => { mailConcept[sleutel] = { onderwerp: o.value, tekst: t.value }; };
+  if (el.querySelector(".m-vorige")) el.querySelector(".m-vorige").onclick = () => { mailConcept[sleutel] = { onderwerp: a.onderwerp, tekst: a.tekst }; opnieuw(); };
+  if (el.querySelector(".m-terug")) el.querySelector(".m-terug").onclick = () => { delete mailConcept[sleutel]; opnieuw(); };
+  el.querySelector(".m-goed").onclick = async (e) => {
+    e.target.disabled = true;
+    const ok = await akkoordActie(id, "mail_goed", { soort, onderwerp: o.value, tekst: t.value, sjabloon, ...(merk ? { merk } : {}) });
+    if (ok) { delete mailConcept[sleutel]; if (openKlant === id) opnieuw(); } else e.target.disabled = false;
+  };
+}
+function toonLogboek() {
+  const el = $("logboekvak"); if (!el) return;
+  if (!akkoord) { el.innerHTML = opSlot(); return; }
+  el.innerHTML = akkoord.log.length ? akkoord.log.map(r => `<div class="onderdeel"><div class="klein">${esc(r.op)} · ${esc(r.door)}</div><div>${esc(r.wat)}</div>
+    ${r.tekst ? `<details><summary class="klein">Bekijk de precieze tekst</summary><pre>${esc(r.tekst)}</pre></details>` : ""}</div>`).join("") : '<p class="klein">Nog niets goedgekeurd.</p>';
+}
+/** Bovenaan het pakket: hoever ben je, en keurde de klant de teksten goed? */
+function pakketStand(p) {
+  if (!akkoord) return opSlot();
+  const met = p.onderdelen.filter(o => o.code || o.nieuw), n = akkoord.goed.length;
+  if (!met.length) return "";
+  return `<div class="kaart" style="margin:10px 0"><strong>${n} van ${met.length} goedgekeurd door jou</strong>
+    <div class="klein">Keur elke tekst goed die je wilt gebruiken. Daarna kun je hem kopiëren, aan de klant laten zien en plaatsen.</div>
+    ${akkoord.klant_geldig ? `<div class="melding groen" style="margin:8px 0 0">✓ De klant keurde deze teksten goed op ${esc(akkoord.klant.op)} (${esc(HOE[akkoord.klant.hoe] || "")}). Je kunt ze plaatsen. <button class="licht klein" id="klantweg">Klopt niet</button></div>`
+      : n ? `${akkoord.klant ? `<div class="melding oranje" style="margin:8px 0 0">Het akkoord van de klant van ${esc(akkoord.klant.op)} geldt niet meer: je teksten zijn daarna veranderd.</div>` : ""}
+        <div class="rij" style="margin-top:8px"><span>Heeft de klant de goedgekeurde teksten ook goedgekeurd?</span>
+        <select id="klanthoe" aria-label="Hoe liet de klant het weten?" style="width:auto"><option value="">Kies hoe…</option>${Object.entries(HOE).map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select>
+        <button class="klein" id="klantgoed">Ja, klant is akkoord</button></div>` : ""}</div>`;
+}
+/** Goedkeuren tekent het pakket opnieuw: een tekst die je nog aan het aanpassen bent, zou dan weg zijn. */
+function nogBezig() {
+  const open = document.querySelector('[id^="aanpas-tekst-"]');
+  if (open) { alert("Je bent nog een tekst aan het aanpassen. Sla die eerst op."); open.scrollIntoView({ block: "center" }); }
+  return !!open;
+}
+window.onderdeelGoed = async function (id, i, actie, knop) {
+  if (nogBezig()) return;
+  const p = window._pakket, o = p.onderdelen[i]; knop.disabled = true;
+  if (await akkoordActie(id, actie, { onderdeel: o.id, ...(actie === "onderdeel_goed" ? { inhoud: o.code || o.nieuw } : {}) })) { if (openKlant === id) toonPakket(id, p); } else knop.disabled = false;
+};
+
+// =====================================================================
 // VERBETERPAKKET (bouw-agent + controle-agent in de worker)
 // =====================================================================
 const PSTATUS = { klaar: ["Klaar", "var(--accent)"], controleren: ["Even controleren", "var(--oranje)"], handmatig: ["Handwerk", "var(--grijs)"] };
 
 async function laadPakket(id) {
-  try { const d = await api("pakket?id=" + encodeURIComponent(id)); toonPakket(id, d.pakket); }
+  try { const [d] = await Promise.all([api("pakket?id=" + encodeURIComponent(id)), akkoordWacht]); if (openKlant === id) toonPakket(id, d.pakket); }
   catch (e) { $("pakketvak").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
 }
 
 window.maakPakket = async function (id) {
   const knop = $("pakketknop"); if (knop) { knop.disabled = true; knop.textContent = "Bezig: site lezen, schrijven, elke zin nakijken (1 tot 3 minuten)…"; }
-  try { const d = await api("pakket", { id, hartslag: true }); if (!d.pakket) throw new Error("De verbinding viel weg. Ververs de pagina: staat er geen nieuw pakket, probeer het dan opnieuw."); toonPakket(id, d.pakket); }
+  try { const d = await api("pakket", { id, hartslag: true }); if (!d.pakket) throw new Error("De verbinding viel weg. Ververs de pagina: staat er geen nieuw pakket, probeer het dan opnieuw."); if (openKlant === id) { await laadAkkoord(id); toonPakket(id, d.pakket); } }
   catch (e) { $("pakketvak").innerHTML = `<div class="melding rood">${esc(e.message)}</div><button id="pakketknop" onclick="maakPakket('${id}')">Opnieuw proberen</button>`; }
   laadHandmatig(id);   // v55: kon de bouw-agent iets niet, dan staat dat nu bij 'Handmatig aanleveren'
 };
@@ -1289,7 +1386,9 @@ function toonPakket(id, p) {
         <div class="klein">${d.gemeten ? `Genoemd in ${d.keer} van ${d.van} AI-antwoorden` : "Nog niet gemeten (doe de AI-check voor een scherper pakket)"}${d.concurrenten && d.concurrenten.length ? ` · AI noemde wel: ${d.concurrenten.map(esc).join(", ")}` : ""}</div></td>
         <td class="klein">${d.onderdeel ? (p.onderdelen.find(o => o.id === d.onderdeel) || {}).status === "handmatig" ? "eerst info van de klant" : "tekstblok klaar" : ""}</td></tr>`).join("")}</table>
     </div>` : ""}
+    ${pakketStand(p)}
     ${p.onderdelen.map((o, i) => {
+      const heeftTekst = !!(o.code || o.nieuw), goed = !!akkoord && akkoord.goed.includes(o.id);
       const [t, k] = PSTATUS[o.status] || [o.status, "var(--grijs)"];
       return `<div class="onderdeel">
         <div class="rij" style="justify-content:space-between"><strong>${esc(o.titel)}</strong><span class="label" style="background:${k}22;color:${k}">${t}</span></div>
@@ -1300,14 +1399,23 @@ function toonPakket(id, p) {
         ${o.vragen_aan_klant && o.vragen_aan_klant.length ? `<div class="melding oranje" style="margin-top:6px"><strong>Vraag de klant:</strong><ol style="margin:4px 0 0 20px">${o.vragen_aan_klant.map(v => `<li>${esc(v)}</li>`).join("")}</ol></div>` : ""}
         ${o.code ? `<pre class="code">${esc(o.code)}</pre>` : ""}
         ${o.aangepast ? `<div class="klein" style="margin-top:4px">✏️ Aangepast door Noah (${esc(o.aangepast.op)} · ${esc(REDENEN[o.aangepast.reden_code] || "")})${(o.aangepast.meldingen || []).length ? `<br><span style="color:var(--rood)">Let op: ${o.aangepast.meldingen.map(esc).join(" ")}</span>` : ""}</div>` : ""}
-        ${o.code || o.nieuw ? `<button class="licht klein" onclick="kopieerOnderdeel(${i}, this)">Kopieer</button>` : ""}
+        ${goed ? `<div class="klein" style="margin:4px 0"><span class="label groen">✓ Goedgekeurd</span> ${esc((akkoord.onderdelen[o.id] || {}).op || "")}</div><button class="licht klein" onclick="kopieerOnderdeel(${i}, this)">Kopieer</button>
+          <button class="licht klein" onclick="onderdeelGoed('${id}', ${i}, 'onderdeel_intrekken', this)">Goedkeuring intrekken</button>`
+          : heeftTekst && akkoord && !p.bewijs_fout ? `${akkoord.vervallen.includes(o.id) ? `<div class="klein" style="margin:4px 0;color:var(--oranje)">De tekst is veranderd sinds je goedkeuring. Lees hem opnieuw.</div>` : ""}<button class="klein" onclick="onderdeelGoed('${id}', ${i}, 'onderdeel_goed', this)">Goedkeuren</button>` : ""}
         ${typeof o.nieuw === "string" && /^(titel|meta|thema-\d+)$/.test(o.id) ? `<button class="licht klein" onclick="pakketAanpassen('${id}', ${i})">Tekst aanpassen</button><div id="aanpas-${i}"></div>` : ""}
         ${o.controle && o.controle.length ? `<ul>${o.controle.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
         ${weggehaaldLijst(o.weggehaald)}${bewijsLijst(o.bewijs)}
       </div>`;
     }).join("")}
-    <div class="rij"><button class="licht" onclick="downloadPakket()">Download alles (.txt)</button>
+    <div class="rij">${akkoord && akkoord.goed.length ? `<button class="licht" onclick="downloadPakket()">Download goedgekeurde teksten (.txt)</button>` : ""}
       <button class="licht" onclick="if(confirm('Nieuw pakket maken? Het oude wordt vervangen.')) maakPakket('${id}')">Opnieuw maken</button></div>`;
+  if ($("klantgoed")) $("klantgoed").onclick = async (e) => {
+    if (!$("klanthoe").value) { alert("Kies eerst hoe de klant het liet weten."); return; }
+    if (nogBezig()) return;
+    e.target.disabled = true;
+    if (await akkoordActie(id, "klant_goed", { hoe: $("klanthoe").value })) toonPakket(id, p); else e.target.disabled = false;
+  };
+  if ($("klantweg")) $("klantweg").onclick = async () => { if (await akkoordActie(id, "klant_intrekken")) toonPakket(id, p); };
 }
 
 // v60: Noah past een tekst van de bouw-agent aan, met een reden (telt mee voor lesvoorstellen).
@@ -1321,7 +1429,7 @@ window.pakketAanpassen = function (id, i) {
     const reden_code = $("aanpas-reden-" + i).value;
     if (!reden_code) { $("aanpas-melding-" + i).textContent = "Kies eerst een reden."; return; }
     try { const r = await api("pakket-tekst", { id, onderdeel: o.id, tekst: $("aanpas-tekst-" + i).value, reden_code, reden: $("aanpas-toelichting-" + i).value });
-      toonPakket(id, r.pakket); if (r.meldingen && r.meldingen.length) alert("Opgeslagen. Let op: " + r.meldingen.join(" ")); }
+      await laadAkkoord(id); toonPakket(id, r.pakket); toonLogboek(); if (r.meldingen && r.meldingen.length) alert("Opgeslagen. Let op: " + r.meldingen.join(" ")); }
     catch (e) { $("aanpas-melding-" + i).textContent = e.message; }
   };
 };
@@ -1333,7 +1441,7 @@ window.kopieerOnderdeel = function (i, knop) {
 
 window.downloadPakket = function () {
   const p = window._pakket;
-  const tekst = [`VERBETERPAKKET ${p.website} (${p.gemaakt_op})`, ""].concat(p.onderdelen.map(o =>
+  const tekst = [`VERBETERPAKKET ${p.website} (${p.gemaakt_op})`, "Alleen de goedgekeurde teksten.", ""].concat(p.onderdelen.filter(o => akkoord && akkoord.goed.includes(o.id)).map(o =>
     [`=== ${o.titel} [${o.status}] ===`, o.waar ? `Waar: ${o.waar}` : "", o.uitleg || "", o.nieuw ? `Nieuw: ${o.nieuw}` : "", o.code || "",
      ...(o.vragen_aan_klant || []).map(v => `? Vraag de klant: ${v}`), ...(o.controle || []).map(c => `- ${c}`), ""].filter(Boolean).join("\n"))).join("\n");
   const a = document.createElement("a");
@@ -1353,7 +1461,7 @@ const UITKOMST = { beantwoord: "✅ beantwoord", vervangvraag: "✅ makkelijkere
 const NM_UITKOMST = { vaker: ["Vaker genoemd ↑", "var(--groen, #16a34a)"], gelijk: ["Gelijk", "var(--oranje)"], minder: ["Minder vaak ↓", "var(--rood)"],
   onbekend: ["Te weinig bruikbare antwoorden", "var(--grijs, #888)"], eerste_meting: ["Eerste meting", "var(--grijs, #888)"] };
 async function laadNameting(id) {
-  try { toonNameting(id, await api("nameting?id=" + encodeURIComponent(id))); }
+  try { const [d] = await Promise.all([api("nameting?id=" + encodeURIComponent(id)), akkoordWacht]); if (openKlant === id) toonNameting(id, d); }
   catch (e) { if ($("nametingvak")) $("nametingvak").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
 }
 window.nametingActie = async function (id, actie, extra = {}, knop) {
@@ -1377,11 +1485,7 @@ function toonNameting(id, d) {
       <ul>${m.vragen.map(v => `<li>${esc(v.vraag)}: ${v.voor.van ? `eerst ${v.voor.keer}/${v.voor.van}` : "eerst niet gemeten"} → nu ${v.na.van ? `${v.na.keer}/${v.na.van}` : "onbekend"}
         <span class="klein">(${esc((NM_UITKOMST[v.uitkomst] || [v.uitkomst])[0])})</span></li>`).join("")}</ul>
       ${laatste ? (m.verstuurd_op ? `<p class="klein">Verslag verstuurd op ${esc(m.verstuurd_op)}${m.aangepast ? " (aangepast)" : ""}.</p>`
-        : `<p class="klein">Concept-verslag voor de klant. Pas aan als je wilt, verstuur het zelf, en klik daarna op "Verstuurd".</p>
-           ${m.onderwerp ? `<p class="klein">Onderwerp: <strong>${esc(m.onderwerp)}</strong></p>` : ""}
-           <textarea id="nmverslag" style="width:100%;min-height:220px">${esc(m.verslag)}</textarea>
-           <div class="rij" style="margin-top:6px"><button class="licht klein" onclick="navigator.clipboard.writeText($('nmverslag').value)">Kopieer</button>
-           <button class="klein" onclick="nametingActie('${esc(id)}','verstuurd',{tekst:$('nmverslag').value},this)">Verstuurd</button></div>`) : ""}
+        : `<p class="klein"><strong>Verslag voor de klant</strong></p><div id="verslagvak"></div>`) : ""}
     </div>`; }).join("");
   const geenVerbetering = l.nameting && l.nameting.geen_verbetering && !l.nameting.afgehandeld;
   const voorstel = nm && nm.voorstel ? `<div class="kaart" style="margin:8px 0"><strong>Voorstel van de bouw-agent</strong> <span class="klein">(${esc(nm.voorstel.gemaakt_op)})</span>
@@ -1392,6 +1496,8 @@ function toonNameting(id, d) {
       <button class="licht klein" onclick="nametingActie('${esc(id)}','afgehandeld',{},this)">Afgehandeld</button></div></div>` : ""}
     ${voorstel}${metingen || '<p class="klein">Nog geen nameting gedaan.</p>'}
     <button class="licht klein" onclick="nametingActie('${esc(id)}','nu',{},this)">Nu meten (handmatig)</button>`;
+  const laatsteMeting = ((nm && nm.metingen) || []).at(-1);
+  if (laatsteMeting && $("verslagvak")) mailVak("verslagvak", id, "verslag", { onderwerp: laatsteMeting.onderwerp || "Hoe vaak noemt AI je nu?", tekst: laatsteMeting.verslag, merk: laatsteMeting.op });
 }
 
 async function laadIntake(id) {
@@ -1629,7 +1735,7 @@ window.zetStatus = async function (id, status) {
   const l = leads.find(x => x.id === id);
   const wijzig = { status };
   stempelDatum(l, status, wijzig);
-  try { await api("lead", { id, wijzig }); await laden(); } catch (err) { alert(err.message); }
+  try { await api("lead", { id, wijzig }); await laden(); } catch (err) { alert(err.message); toonAanvragen(); }   // geweigerd: de lijst weer op de echte status
 };
 
 window.verwijderAfspraak = async function (id) {
