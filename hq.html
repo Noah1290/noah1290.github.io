@@ -95,6 +95,17 @@
     .chat .bericht.opgelost { opacity: 0.65; }
     .chat .bkop { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-bottom: 2px; }
     .chat .punt { border-top: 1px solid var(--rand); margin-top: 8px; padding-top: 8px; }
+    /* Vragen aan en van de manager (v65) */
+    .vraagvak { max-width: 760px; background: var(--wit); border: 1px solid var(--rand); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+    .vraagvak textarea { min-height: 64px; margin-bottom: 8px; }
+    .vraagvak .rij { margin-top: 8px; }
+    .vraagvak select { flex: 1 1 200px; width: auto; min-width: 0; }
+    .chat .jouwvraag { background: var(--accent-licht); border-radius: 10px; padding: 8px 12px; margin: 6px 0 8px; }
+    .chat .antwoord p { margin: 0 0 8px; }
+    .chat .advies { background: var(--blauw-licht); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+    .chat .klaartekst { white-space: pre-wrap; border: 1px dashed var(--rand); border-radius: 10px; padding: 10px 12px; margin: 6px 0; }
+    .chat details { margin-top: 6px; }
+    .chat details li { margin: 4px 0; }
     .chat .nieuwlijn { text-align: center; color: var(--accent); font-size: 0.8rem; font-weight: 700; margin: 12px 0; }
     .afdelingen { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
 
@@ -567,6 +578,7 @@ function kostenHtml() {
       ${kosten.intake ? balk(kosten.intake, "Intake-vragenlijsten") : ""}
       ${kosten.nameting ? balk(kosten.nameting, "Nametingen (na 4 en 12 weken)") : ""}
       ${kosten.prospect_ai ? balk(kosten.prospect_ai, "AI-vragen lead-agent (±4 cent)") : ""}
+      ${kosten.manager ? balk(kosten.manager, "Vragen aan de manager (±3 cent)") : ""}
       ${kosten.bewijs ? balk(kosten.bewijs, "Zinnen nakijken bij pakketten (±3 cent)") : ""}
       ${kosten.prospect ? balk(kosten.prospect, "Bedrijven onderzocht door de lead-agent") : ""}
       ${kosten.telegram && kosten.telegram.aantal ? balk(kosten.telegram, "Telegram-berichten (alarm en test, gratis)") : ""}
@@ -1682,11 +1694,17 @@ let lerenAlles = false;
 // =====================================================================
 let chat = null, chatFout = "";
 const GROEP_LABEL = { mislukt: "rood", ligt: "oranje", opvallend: "grijs" };
+// v65: je kunt de manager vragen stellen (/api/manager, met AI) en hij stelt jou vragen met knoppen (vaste zinnen).
+const vraagStand = { tekst: "", lead: "", bezig: false, fout: "", kies: null, over: "" };   // blijft staan als de chat opnieuw getekend wordt
+const VOORBEELDVRAGEN = ["Welke klant moet ik nu eerst doen, en waarom?", "Wat ging er deze week fout, en hoe voorkomen we dat?", "Wat doet de controle-agent precies?"];
+const VOORBEELD_KLANT = ["Wat is er bij deze klant al gebeurd, en wat is de volgende stap?", "Waarom is een tekstblok leeg?", "Waarom staat er informatie in die niet klopt?"];
+/** Ongelezen berichten plus open vragen van de manager. */
+const chatTeller = (ongelezen) => (ongelezen || 0) + ((chat && chat.vragen) || []).length || "";
 const chatOpen = () => !$("tab-chat").classList.contains("verborgen");
 async function laadChat(stil) {
   try { chat = await api("kantoor"); chatFout = ""; }
   catch (e) { chatFout = e.message; }
-  $("teller-chat").textContent = chat && chat.ongelezen ? chat.ongelezen : "";
+  $("teller-chat").textContent = chatTeller(chat ? chat.ongelezen : 0);
   if (!stil || chatOpen()) toonChat();
 }
 function chatKnop(m) {
@@ -1699,19 +1717,85 @@ function chatPunt(m) {
       <span class="label ${GROEP_LABEL[m.groep] || "grijs"}">${esc(chat.groepen[m.groep] || "")}</span>${m.opgelost ? '<span class="label groen">✓ Niet meer actueel</span>' : ""}</div>
     <div>${esc(m.tekst)}</div>${m.opgelost ? "" : `<div style="margin-top:6px">${chatKnop(m)}</div>`}</div>`;
 }
+/** Een antwoord van de manager: feiten, los daarvan zijn advies, en onderaan waar het op steunt. */
+function chatAntwoord(b) {
+  const tijd = new Date(b.op).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+  const KLAAR = { klant: "Tekst voor de klant (jij verstuurt)", claude_code: "Prompt voor Claude Code", sellbird: "Prompt voor Sellbird Harvey", copilot: "Taak voor GitHub Copilot" };
+  const a = b.advies, feiten = b.feiten || [], plek = new Set(), knoppen = feiten.filter(f => { const k = f.lead ? `${f.lead}|${f.blok}` : f.tab; if (!k || plek.has(k)) return false; plek.add(k); return true; }).slice(0, 3);
+  const naamKnop = { pakketvak: "Open pakket", intakevak: "Open vragenlijst", controlevak: "Open controle", nametingvak: "Open nameting", handmatigvak: "Open aanleveren" };
+  return `<div class="bericht overleg antwoord">
+    <div class="bkop"><strong>Manager</strong><span class="klein">${tijd} · antwoord${b.over_naam ? ` · over ${esc(b.over_naam)}` : ""}</span></div>
+    <div class="jouwvraag"><span class="klein">Jouw vraag</span><br>${esc(b.vraag)}</div>
+    ${b.terugvraag ? `<p>${esc(b.terugvraag)}</p><div class="rij">${(b.keuzes || []).map(k => `<button class="licht klein terugkeuze" data-tekst="${esc(k)}" data-lead="${esc(b.over || "")}">${esc(k)}</button>`).join("")}</div>`
+      : b.niet_gevonden ? `<p>Dit kan ik niet terugvinden. Dit moet je zelf uitzoeken.</p>` : b.zinnen.map(z => `<p>${esc(z.tekst)}</p>`).join("")}
+    ${a ? `<div class="advies"><strong>Mijn advies</strong><br>${esc(a.tekst)}<br><span class="klein">Waarom: ${esc(a.reden)}</span><br><strong>Kijk zelf na:</strong> ${esc(a.kijk_na)}</div>` : ""}
+    ${b.klaar ? `<div><strong>${esc(KLAAR[b.klaar.voor] || "Tekst")}</strong><div class="klaartekst">${esc(b.klaar.tekst)}</div><button class="licht klein klaarkopie">Kopieer</button></div>` : ""}
+    ${(b.woorden || []).length ? `<p class="klein" style="margin-top:8px">${b.woorden.map(w => `<strong>${esc(w.woord)}</strong>: ${esc(w.uitleg)}.`).join(" ")}</p>` : ""}
+    ${b.weg ? `<p class="klein">${b.weg === 1 ? "1 stukje is" : `${b.weg} stukjes zijn`} weggehaald omdat het niet aan de regels voldeed, bijvoorbeeld omdat het bewijs ontbrak.</p>` : ""}
+    ${feiten.length ? `<details><summary class="klein">Waar steunt dit op? (${feiten.length} ${feiten.length === 1 ? "feit" : "feiten"})</summary><ul class="klein">${feiten.map(f => `<li><strong>${esc(f.bron)}:</strong> ${esc(f.tekst)}</li>`).join("")}</ul></details>` : ""}
+    ${knoppen.length ? `<div class="rij" style="margin-top:8px">${knoppen.map(f => `<button class="licht klein chatknop" data-knop="${esc(JSON.stringify(f.lead ? { lead: f.lead, blok: f.blok } : { tab: f.tab }))}">${f.lead ? naamKnop[f.blok] || "Open klant" : `Naar ${esc({ vandaag: "Vandaag", leren: "Leren", aanvragen: "Aanvragen" }[f.tab] || f.tab)}`}</button>`).join("")}</div>` : ""}</div>`;
+}
+/** Het vak bovenaan: vragen van de manager aan jou, en jouw vraag aan de manager. */
+function vraagVak() {
+  const s = vraagStand, open = chat.vragen || [], voorbeeld = s.lead ? VOORBEELD_KLANT : VOORBEELDVRAGEN;
+  const perNaam = {}; for (const l of leads) { const n = klantNaam(l); perNaam[n] = (perNaam[n] || 0) + 1; }
+  return `${open.length ? `<div class="vraagvak"><strong>De manager wil iets van je weten</strong>${open.map(v => `<div style="margin-top:10px">${esc(v.tekst)}
+      <div class="rij">${v.keuzes.map(k => `<button class="licht klein managerkeuze" data-vraag="${esc(v.vraag)}" data-keuze="${esc(k.id)}">${esc(k.label)}</button>`).join("")}
+      <button class="licht klein chatknop" data-knop="${esc(JSON.stringify({ lead: v.lead, blok: v.blok }))}">Open klant</button></div></div>`).join("")}</div>` : ""}
+    ${Array.isArray(chat.vragen) ? `<div class="vraagvak"><label for="mvraag"><strong>Vraag het de manager</strong></label>
+      <textarea id="mvraag" maxlength="600" placeholder="Bijvoorbeeld: ${esc(voorbeeld[0])}" ${s.bezig ? "disabled" : ""}>${esc(s.tekst)}</textarea>
+      <div class="rij" style="margin-top:0"><select id="mlead" aria-label="Over welke klant?" ${s.bezig ? "disabled" : ""}><option value="">Over alles samen</option>${leads.map(l => `<option value="${esc(l.id)}" ${l.id === s.lead ? "selected" : ""}>${esc(klantNaam(l))}${perNaam[klantNaam(l)] > 1 ? ` (${esc(new Date(l.tijd).toLocaleDateString("nl-NL"))})` : ""}</option>`).join("")}</select>
+        <button id="mstuur" ${s.bezig ? "disabled" : ""}>${s.bezig ? "Bezig met zoeken…" : "Vraag stellen"}</button></div>
+      ${s.fout ? `<div class="melding rood" style="margin-top:8px">${esc(s.fout)}</div>` : ""}
+      ${s.kies ? `<div class="melding blauw" style="margin-top:8px">${esc(s.kies.kies)}<div class="rij">${s.kies.keuzes.map((k, i) => `<button class="licht klein kieslead" data-i="${i}">${esc(k.label)}</button>`).join("")}</div></div>` : ""}
+      <div class="rij">${voorbeeld.map(v => `<button class="licht klein voorbeeldvraag">${esc(v)}</button>`).join("")}</div>
+      <p class="klein" style="margin-top:8px">Hij kan alleen lezen en uitleggen. Zet geen wachtwoorden in je vraag.</p></div>` : ""}`;
+}
+const klantNaam = (l) => (l.rapport && l.rapport.naam) || l.bedrijf || l.naam || "Klant";
+async function stelVraag(tekst, lead, alles) {
+  const s = vraagStand; if (s.bezig) return;
+  Object.assign(s, { tekst, lead: lead || "", bezig: true, fout: "", kies: null }); toonChat();
+  try {
+    const r = await api("manager", { vraag: tekst, ...(lead ? { lead } : {}), ...(alles ? { alles: true } : {}) });
+    if (r.kies) s.kies = r;
+    else {
+      chat.berichten.push(r.bericht); s.tekst = "";
+      if (r.bericht.over && leads.some(l => l.id === r.bericht.over)) s.lead = r.bericht.over;   // een vervolgvraag gaat over dezelfde klant
+    }
+  } catch (e) { s.fout = e.message; }
+  s.bezig = false; toonChat(); if (chatOpen()) chatGelezen();
+}
+function koppelVraagVak(el) {
+  const s = vraagStand;
+  if ($("mvraag")) {
+    $("mvraag").oninput = (e) => { s.tekst = e.target.value; };
+    $("mlead").onchange = (e) => { s.lead = e.target.value; toonChat(); };
+    $("mstuur").onclick = () => stelVraag($("mvraag").value.trim(), $("mlead").value, false);
+  }
+  el.querySelectorAll(".voorbeeldvraag").forEach(k => k.onclick = () => { if (!s.bezig) { s.tekst = k.textContent; toonChat(); $("mvraag").focus(); } });
+  el.querySelectorAll(".kieslead").forEach(k => k.onclick = () => { const x = s.kies.keuzes[+k.dataset.i]; stelVraag(s.tekst, x.lead || "", !!x.alles); });
+  el.querySelectorAll(".terugkeuze").forEach(k => k.onclick = () => stelVraag(k.dataset.tekst, k.dataset.lead, !k.dataset.lead));
+  el.querySelectorAll(".klaarkopie").forEach(k => k.onclick = () => navigator.clipboard.writeText(k.previousElementSibling.textContent).then(() => { k.textContent = "Gekopieerd ✓"; }));
+  el.querySelectorAll(".managerkeuze").forEach(k => k.onclick = async () => {
+    el.querySelectorAll(".managerkeuze").forEach(x => { x.disabled = true; });
+    try { chat = await api("kantoor", { actie: "antwoord", vraag: k.dataset.vraag, keuze: k.dataset.keuze }); } catch (e) { alert(e.message); await laadChat(true); }
+    toonChat(); chatGelezen();
+  });
+}
 function chatBericht(b) {
+  if (b.soort === "antwoord") return chatAntwoord(b);
   const tijd = new Date(b.op).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
   const punten = b.punten || [];
   return `<div class="bericht ${esc(b.soort === "melding" ? b.groep : "overleg")} ${b.soort === "melding" && b.opgelost ? "opgelost" : ""}">
     <div class="bkop"><strong>${esc(chat.namen[b.agent] || b.agent)}</strong><span class="klein">${tijd}${b.soort === "overleg" ? " · werkoverleg" : ""}</span>
       ${b.soort === "melding" ? `<span class="label ${GROEP_LABEL[b.groep] || "grijs"}">${esc(chat.groepen[b.groep] || "")}</span>${b.opgelost ? '<span class="label groen">✓ Niet meer actueel</span>' : ""}` : ""}</div>
     <div>${esc(b.tekst)}</div>
-    ${b.soort === "melding" && !b.opgelost ? `<div style="margin-top:6px">${chatKnop(b)}</div>` : ""}
+    ${(b.soort === "melding" && !b.opgelost) || b.soort === "besluit" ? `<div style="margin-top:6px">${chatKnop(b)}</div>` : ""}
     ${punten.map(chatPunt).join("")}${b.meer ? `<p class="klein" style="margin-top:8px">En nog ${b.meer}.</p>` : ""}</div>`;
 }
 function toonChat() {
   const el = $("tab-chat");
-  const kop = `<h1>Agent-chat</h1><p class="sub">Wat er gebeurt en waarom. Wat jij moet doen, staat in "Wacht op jou".</p>`;
+  const kop = `<h1>Agent-chat</h1><p class="sub">Stel de manager een vraag, en lees wat er gebeurt en waarom. Wat jij moet doen, staat in "Wacht op jou".</p>`;
   if (!chat || !Array.isArray(chat.berichten)) {
     el.innerHTML = kop + (chatFout ? `<div class="melding rood">De chat kon niet geladen worden: ${esc(chatFout)}</div>` : `<p class="klein">Laden…</p>`);
     return;
@@ -1731,8 +1815,10 @@ function toonChat() {
     <div class="afdelingen">${chat.afdelingen.map(a => `<span class="label ${stand(a)[0]}">${esc(a.naam)}: ${stand(a)[1]}</span>`).join("")}</div>
     <div class="rij" style="margin-bottom:10px"><button class="licht klein" id="chat-nu">Nu rondkijken</button>
       <span class="klein">${chat.draait ? "De manager kijkt elk uur rond. Het werkoverleg staat elke ochtend om 08:00 klaar." : "De manager heeft de afgelopen uren niet rondgekeken. Net gedeployd? Dan begint hij binnen een uur."}</span></div>
+    ${vraagVak()}
     <div class="chat">${regels.join("") || `<div class="kaart"><p>Nog geen berichten. Het eerste werkoverleg komt binnen een uur, of druk op "Nu rondkijken".</p></div>`}
     ${chat.ouder ? `<button class="licht" id="chat-ouder">Oudere berichten</button>` : ""}</div>`;
+  koppelVraagVak(el);
   el.querySelectorAll(".chatknop").forEach(k => k.onclick = () => {
     const knop = JSON.parse(k.dataset.knop);
     if (knop.lead && !leads.some(l => l.id === knop.lead)) { alert("Deze aanvraag staat niet (meer) in je lijst. Klik op Verversen."); return; }
@@ -1754,7 +1840,7 @@ function toonChat() {
 async function chatGelezen() {
   if (!chat || !chat.berichten || !chat.berichten.length) return;
   const tot = chat.berichten[chat.berichten.length - 1].op;
-  $("teller-chat").textContent = "";
+  $("teller-chat").textContent = chatTeller(0);
   if (tot > chat.gelezen_tot) { try { await api("kantoor", { actie: "gelezen", tot }); } catch { /* volgende keer opnieuw */ } }
 }
 
