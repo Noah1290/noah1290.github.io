@@ -1,0 +1,37 @@
+{
+  "name": "Ondrix HQ",
+  "short_name": "Ondrix HQ",
+  "lang": "nl",
+  "id": "hq.html",
+  "start_url": "hq.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f6f2",
+  "theme_color": "#0F4C5C",
+  "icons": [
+    {
+      "src": "assets/ondrix-icoon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/ondrix-icoon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "assets/ondrix-icoon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/ondrix-icoon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
