@@ -342,7 +342,8 @@ async function api(pad, body) {
   });
   const d = await r.json().catch(() => ({}));
   if (r.status === 401) { uitloggen("Je token klopt niet (meer). Log opnieuw in."); throw new Error("Geen toegang"); }
-  if (!r.ok) throw new Error(d.fout || "Er ging iets mis.");
+  // v62: bij lang werk (pakket maken) staat de echte status in het antwoord zelf.
+  if (!r.ok || d.http >= 400) throw new Error(d.fout || "Er ging iets mis.");
   return d;
 }
 
@@ -550,6 +551,7 @@ function kostenHtml() {
       ${kosten.intake ? balk(kosten.intake, "Intake-vragenlijsten") : ""}
       ${kosten.nameting ? balk(kosten.nameting, "Nametingen (na 4 en 12 weken)") : ""}
       ${kosten.prospect_ai ? balk(kosten.prospect_ai, "AI-vragen lead-agent (±4 cent)") : ""}
+      ${kosten.bewijs ? balk(kosten.bewijs, "Zinnen nakijken bij pakketten (±3 cent)") : ""}
       ${kosten.prospect ? balk(kosten.prospect, "Bedrijven onderzocht door de lead-agent") : ""}
       ${kosten.telegram && kosten.telegram.aantal ? balk(kosten.telegram, "Telegram-berichten (alarm en test, gratis)") : ""}
       ${kosten.google ? balk(kosten.google, "Google-opzoekingen") : ""}
@@ -1216,12 +1218,27 @@ async function laadPakket(id) {
 }
 
 window.maakPakket = async function (id) {
-  const knop = $("pakketknop"); if (knop) { knop.disabled = true; knop.textContent = "Bouw-agent is bezig (±20 sec)…"; }
-  try { const d = await api("pakket", { id }); toonPakket(id, d.pakket); }
+  const knop = $("pakketknop"); if (knop) { knop.disabled = true; knop.textContent = "Bezig: site lezen, schrijven, elke zin nakijken (1 tot 3 minuten)…"; }
+  try { const d = await api("pakket", { id, hartslag: true }); if (!d.pakket) throw new Error("De verbinding viel weg. Ververs de pagina: staat er geen nieuw pakket, probeer het dan opnieuw."); toonPakket(id, d.pakket); }
   catch (e) { $("pakketvak").innerHTML = `<div class="melding rood">${esc(e.message)}</div><button id="pakketknop" onclick="maakPakket('${id}')">Opnieuw proberen</button>`; }
   laadHandmatig(id);   // v55: kon de bouw-agent iets niet, dan staat dat nu bij 'Handmatig aanleveren'
 };
 
+// v62: zinnen die de AI schreef maar die niet op de site te vinden waren. Ze staan NIET in de tekst of code.
+function weggehaaldLijst(weg) {
+  if (!Array.isArray(weg) || !weg.length) return "";
+  return `<details class="weggehaald" open style="margin-top:6px"><summary class="klein"><strong style="color:var(--rood)">Weggehaald, niet op de site gevonden (${weg.length})</strong></summary>
+    ${weg.map(w => `<div class="klein" style="margin:6px 0;padding-left:8px;overflow-wrap:anywhere;border-left:3px solid var(--rood)"><div><s>${esc(w.zin)}</s></div><div>${esc(w.waarom)}</div></div>`).join("")}</details>`;
+}
+// v62: per zin het stukje van de site waar hij op steunt (originele taal).
+function bewijsLijst(bewijs) {
+  if (!Array.isArray(bewijs) || !bewijs.length) return "";
+  return `<details class="bewijs" style="margin-top:6px"><summary class="klein"><strong>Bewijs per zin</strong> (${bewijs.length})</summary>
+    ${bewijs.map(b => `<div class="klein" style="margin:6px 0;padding-left:8px;overflow-wrap:anywhere;border-left:3px solid ${b.uitslag === "bewijs" ? "var(--groen, #16a34a)" : "var(--grijs, #94a3b8)"}">
+      <div>${b.uitslag === "bewijs" ? "✅" : b.uitslag === "noah" ? "✏️" : "💬"} ${esc(b.zin)}</div>
+      ${(b.citaten || []).map(c => `<div>Op de site: “${esc(c.citaat)}” <span>(${esc(c.bron)})</span></div>`).join("")}
+      ${b.uitslag === "uitnodiging" ? "<div>Uitnodiging, geen feit.</div>" : b.uitslag === "noah" ? "<div>Door jou geschreven, niet nagekeken.</div>" : ""}</div>`).join("")}</details>`;
+}
 function toonPakket(id, p) {
   if (!$("pakketvak")) return;
   if (!p) {
@@ -1234,6 +1251,9 @@ function toonPakket(id, p) {
   $("pakketvak").innerHTML = `
     <div class="melding blauw">Gemaakt ${esc(p.gemaakt_op)} · website op ${esc(p.cms)} · <strong>${s.klaar || 0} klaar</strong>, ${s.controleren || 0} even controleren, ${s.handmatig || 0} handwerk
       ${p.bronnen ? `<div class="klein" style="margin-top:4px">Gelezen: ${p.bronnen.length} pagina's${p.javascript_site ? " (via een echte browser: JavaScript-site)" : ""}</div>` : ""}</div>
+    ${p.bewijs_fout ? `<div class="melding rood" style="margin-top:6px"><strong>Dit pakket is niet bruikbaar.</strong> De controle op verzonnen zinnen lukte niet (${esc(p.bewijs_fout)}). De teksten zijn weggelaten: maak het pakket opnieuw.</div>` : ""}
+    ${p.niet_gelezen && p.niet_gelezen.length ? `<details class="nietgelezen" style="margin-top:6px"><summary class="klein"><strong>Niet (helemaal) gelezen: ${p.niet_gelezen.length} ${p.niet_gelezen.length === 1 ? "pagina" : "pagina's"}</strong></summary>
+      <ul class="klein">${p.niet_gelezen.map(n => `<li style="overflow-wrap:anywhere">${esc(n.url)}: ${esc(n.waarom)}</li>`).join("")}</ul><p class="klein">Staat er iets belangrijks op? Plak de tekst bij 'Handmatig aanleveren' en maak het pakket opnieuw.</p></details>` : ""}
     ${p.doelvragen && p.doelvragen.length ? `<div class="kaart" style="margin:10px 0;border-left:4px solid var(--accent)">
       <strong>Gericht op deze klantvragen</strong>
       <div class="klein">Hier verliest de klant nu van anderen. De tekstblokken en veelgestelde vragen hieronder zijn hierop geschreven.</div>
@@ -1255,6 +1275,7 @@ function toonPakket(id, p) {
         ${o.code || o.nieuw ? `<button class="licht klein" onclick="kopieerOnderdeel(${i}, this)">Kopieer</button>` : ""}
         ${typeof o.nieuw === "string" && /^(titel|meta|thema-\d+)$/.test(o.id) ? `<button class="licht klein" onclick="pakketAanpassen('${id}', ${i})">Tekst aanpassen</button><div id="aanpas-${i}"></div>` : ""}
         ${o.controle && o.controle.length ? `<ul>${o.controle.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
+        ${weggehaaldLijst(o.weggehaald)}${bewijsLijst(o.bewijs)}
       </div>`;
     }).join("")}
     <div class="rij"><button class="licht" onclick="downloadPakket()">Download alles (.txt)</button>
@@ -1972,7 +1993,7 @@ const TB_UITLEG_GEWENST = { GOEDGEKEURD: "GOEDGEKEURD", MENS_NODIG: "MENS_NODIG"
 function testbankKnop(x, geval) {
   if (!["pakket", "intake", "controle"].includes(x.agent)) return "";
   if (geval) return `<p class="klein">🧪 In de testbank (gewenste uitkomst: <b>${esc(geval.gewenst)}</b>). <button class="licht klein tb-weg" data-geval="${esc(geval.id)}">Uit de testbank</button></p>`;
-  if (!x.heeft_ai) return `<p class="klein">🧪 Kan niet in de testbank: deze run is van vóór v59 (de AI-invoer is niet bewaard).</p>`;
+  if (!x.heeft_ai) return `<p class="klein">🧪 Kan niet in de testbank: de AI-invoer is niet bewaard (run van vóór v59, of te veel sitetekst).</p>`;
   // Standaard: bij "Klopt" de uitkomst van de agent; bij "Nee, dit was fout" kies je zelf.
   const voor = (x.oordeel_noah && x.oordeel_noah.oordeel === "klopt") || !x.oordeel_nodig ? x.uitkomst : "";
   return `<div class="rij" style="margin-top:8px"><span class="klein">🧪 Testbank: welke uitkomst was goed?</span>
