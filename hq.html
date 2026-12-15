@@ -1632,7 +1632,7 @@ async function laden() {
 // =====================================================================
 const AGENT_NAAM = { pakket: "Bouw-agent (verbeterpakket)", controle: "Controle-agent", intake: "Intake-agent" };
 const OORDEEL_UITLEG = {
-  klopt: "De agent had gelijk: er moest echt een mens naar kijken, of het was echt fout.",
+  klopt: "De agent had gelijk: er moest echt een mens naar kijken, of het was echt fout. Was er iets mis met de tekst zelf? Kies dan ook een reden: die telt mee voor een les.",
   fout: "De agent zat ernaast: het was eigenlijk goed, of hij keurde om de verkeerde reden af.",
   weet_niet: "Je kunt het niet beoordelen. Ook prima: dan leert de agent van de nameting.",
 };
@@ -1944,7 +1944,7 @@ function toonLessen(ls) {
   const tel = (a, r) => { const x = (ls.tellers[a] || {})[r]; return x ? `${x.sinds}${x.totaal !== x.sinds ? ` <span class="klein">(${x.totaal})</span>` : ""}` : "0"; };
   vak.innerHTML = `<h2>Lessen <span class="klein">(redenen bij jouw oordeel en aanpassingen)</span></h2>
     <div class="kaart">
-      <p class="klein">Kies je "Nee, dit was fout" of pas je een tekst aan, dan kies je een reden. Komt dezelfde reden ${ls.drempel}× terug bij dezelfde agent, dan krijg je een lesvoorstel.
+      <p class="klein">Kies je "Nee, dit was fout" of pas je een tekst aan, dan kies je een reden. Bij "Klopt" mag dat ook, als de tekst zelf niet goed was. Komt dezelfde reden ${ls.drempel}× terug bij dezelfde agent, dan krijg je een lesvoorstel.
         Na jouw klik test de testbank de les eerst; alleen als hij minstens even goed scoort, gaat hij live. Agents passen nooit zelf hun regels aan.</p>
       <div style="overflow-x:auto"><table><tr><th></th>${Object.entries(ls.redenen).map(([, v]) => `<th class="klein">${esc(v)}</th>`).join("")}</tr>
         ${Object.keys(naam).map(a => `<tr><td><b>${naam[a]}</b></td>${Object.keys(ls.redenen).map(r => `<td>${tel(a, r)}</td>`).join("")}</tr>`).join("")}</table></div>
@@ -2050,7 +2050,7 @@ function toonLeren(d, tb) {
       ${dossierInhoud(x)}
       ${x.oordeel_noah ? `<p>Jouw oordeel: <b>${esc(d.opties[x.oordeel_noah.oordeel])}</b>${x.oordeel_noah.reden_code ? ` · ${esc(REDENEN[x.oordeel_noah.reden_code] || x.oordeel_noah.reden_code)}` : ""}${x.oordeel_noah.reden ? ` (${esc(x.oordeel_noah.reden)})` : ""}</p>`
         : x.oordeel_nodig ? `<p><b>Had de agent gelijk?</b></p>
-          <div class="rij"><label class="klein">Bij "Nee, dit was fout": waarom?</label> ${redenKeuze("leren-redencode")}</div>
+          <div class="rij"><label class="klein">Wat was er mis met de tekst? <span>(verplicht bij "Nee, dit was fout"; mag ook bij "Klopt")</span></label> ${redenKeuze("leren-redencode")}</div>
           <input class="leren-reden" placeholder="Toelichting (verplicht bij 'Anders'). Geen namen van klanten." style="width:100%" maxlength="300">
           <div style="margin-top:8px">${Object.entries(d.opties).map(([k, v]) => `<button class="leren-oordeel" data-oordeel="${k}" title="${esc(OORDEEL_UITLEG[k])}">${esc(v)}</button> `).join("")}</div>
           <p class="klein">${Object.entries(OORDEEL_UITLEG).map(([k, v]) => `<b>${esc(d.opties[k])}</b>: ${esc(v)}`).join("<br>")}</p>` : ""}
@@ -2072,7 +2072,9 @@ function toonLeren(d, tb) {
     b.disabled = true;
     const reden_code = kaart.querySelector(".leren-redencode").value;
     if (b.dataset.oordeel === "fout" && !reden_code) { alert("Kies eerst een reden (te lang, te zakelijk, klopt niet, claim, toon of anders)."); b.disabled = false; return; }
-    try { await api("leren", { id: kaart.dataset.dossier, oordeel: b.dataset.oordeel, reden: kaart.querySelector(".leren-reden").value, ...(b.dataset.oordeel === "fout" ? { reden_code } : {}) }); laadLeren(); }
+    // v61: ook bij "Klopt" gaat een gekozen reden mee (oordeel goed, tekst niet); bij weet_niet niet.
+    const metReden = b.dataset.oordeel !== "weet_niet" && reden_code;
+    try { await api("leren", { id: kaart.dataset.dossier, oordeel: b.dataset.oordeel, reden: kaart.querySelector(".leren-reden").value, ...(metReden ? { reden_code } : {}) }); laadLeren(); }
     catch (e) { alert(e.message); b.disabled = false; }
   });
 }
