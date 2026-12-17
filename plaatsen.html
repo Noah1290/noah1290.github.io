@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Je nieuwe teksten plaatsen | AI-Spiegel</title>
+  <!-- Cloudflare Turnstile: controleert of de bezoeker een mens is (meestal onzichtbaar). -->
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+  <style>
+    :root { --donker: #14213d; --accent: #2f9e7a; --accent-licht: #e6f5ef; --tekst: #2b2d33; --grijs: #6b7280;
+            --achtergrond: #fafaf7; --wit: #ffffff; --rand: #e5e7eb; --rood: #c2410c; --rood-licht: #fff1e8; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--tekst); background: var(--achtergrond); line-height: 1.6; }
+    .container { max-width: 680px; margin: 0 auto; padding: 0 20px; }
+    nav { background: var(--wit); border-bottom: 1px solid var(--rand); }
+    nav .container { display: flex; align-items: center; height: 60px; }
+    .logo { font-weight: 700; color: var(--donker); text-decoration: none; }
+    .logo span { color: var(--accent); }
+    header { padding: 40px 0 16px; }
+    h1 { font-size: clamp(1.5rem, 4vw, 2rem); line-height: 1.2; color: var(--donker); margin-bottom: 10px; }
+    .sub { color: var(--grijs); }
+    .kaart { background: var(--wit); border: 1px solid var(--rand); border-radius: 12px; padding: 20px; margin-bottom: 14px; }
+    textarea { width: 100%; min-height: 80px; padding: 10px 12px; font: inherit; border: 1px solid var(--rand); border-radius: 8px; }
+    textarea:focus { outline: 2px solid var(--accent); border-color: transparent; }
+    button { background: var(--accent); color: var(--wit); border: 0; border-radius: 8px; padding: 14px 24px; font-size: 1rem; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    .melding { padding: 14px 16px; border-radius: 8px; margin: 12px 0; }
+    .melding.rood { background: var(--rood-licht); color: var(--rood); }
+    .melding.groen { background: var(--accent-licht); color: #1f6f55; }
+    .klein { font-size: .85rem; color: var(--grijs); }
+    .verborgen { display: none; }
+    main { padding-bottom: 60px; }
+    h2 { font-size: 1.15rem; line-height: 1.35; color: var(--donker); }
+    ol, ul { margin: 10px 0 10px 22px; } li { margin: 5px 0; overflow-wrap: anywhere; }
+    .blok { border: 1px solid var(--rand); border-radius: 8px; margin: 12px 0; overflow: hidden; }
+    .blok .balk { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; background: var(--achtergrond); padding: 8px 12px; font-weight: 600; }
+    .blok pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; font-size: .85rem; max-height: 260px; overflow-y: auto; }
+    .blok button { padding: 10px 14px; font-size: .9rem; } .blok button.licht { background: var(--wit); color: var(--donker); border: 1px solid var(--rand); }
+    .vink { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; cursor: pointer; font-weight: 600; }
+    .vink input { width: 20px; height: 20px; margin-top: 2px; flex: none; }
+    input[type=date] { display: block; padding: 10px 12px; font: inherit; border: 1px solid var(--rand); border-radius: 8px; margin: 4px 0 12px; }
+  </style>
+</head>
+<body>
+  <nav><div class="container"><a class="logo" href="index.html">AI-<span>Spiegel</span></a></div></nav>
+  <main class="container">
+    <header>
+      <h1 id="titel">Je nieuwe teksten plaatsen</h1>
+      <p class="sub" id="uitleg">Even laden…</p>
+    </header>
+    <div id="melding" role="status"></div>
+    <!-- Buiten het formulier: een verborgen vak laat Turnstile niet starten. -->
+    <div class="cf-turnstile" data-sitekey="0x4AAAAAAGimCcSrobtvT-MN" data-appearance="interaction-only" data-language="nl" data-callback="mensKlaar"></div>
+    <div id="inhoud" class="verborgen">
+      <div id="vooraf"></div><div id="stappen"></div><div id="extra"></div>
+      <form id="formulier" class="kaart" novalidate>
+        <h2>Alles geplaatst? Laat het me weten</h2>
+        <p>Vanaf deze dag tel ik 4 en 12 weken. Dan stel ik dezelfde vragen opnieuw aan ChatGPT en Claude. Meld dus pas als de teksten echt online staan.</p>
+        <div id="vinkjes"></div>
+        <label>Sinds wanneer staan ze online?<input type="date" id="datum"></label>
+        <label>Is er iets niet gelukt? (mag leeg blijven, zet hier geen wachtwoorden neer)<textarea id="opmerking" maxlength="1000"></textarea></label>
+        <p style="margin:14px 0"><button type="submit" id="verstuur">Melden dat ze online staan</button></p>
+        <div id="formfout"></div>
+        <p class="klein">Je melding wordt 12 maanden na je aanvraag automatisch verwijderd. <a href="privacy.html">Privacy</a></p>
+      </form>
+    </div>
+  </main>
+  <script>
+    // De plaatsingsuitleg voor klanten die zelf plaatsen (v69). De geheime code staat achter # in de link: die gaat nooit mee
+    // in het adres naar een server, alleen in de inhoud van het verzoek aan de worker.
+    const WORKER_URL = "https://ai-spiegel.noah-fc5.workers.dev";
+    const code = new URLSearchParams(location.hash.slice(1)).get("k") || "";
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    let mensPas = "";
+    async function naarWorker(pad, body) {
+      const koppen = { "Content-Type": "application/json" };
+      let metBewijs = false;
+      if (mensPas) koppen["X-Mens-Pas"] = mensPas;
+      else if (window.turnstile) {
+        const bewijs = turnstile.getResponse();
+        if (bewijs) { koppen["X-Mens-Token"] = bewijs; metBewijs = true; }
+      }
+      const r = await fetch(WORKER_URL + pad, { method: "POST", headers: koppen, body: JSON.stringify(body) });
+      const pas = r.headers.get("X-Mens-Pas");
+      if (pas) mensPas = pas;
+      const data = await r.json().catch(() => ({}));
+      if (data.mens_nodig) mensPas = "";
+      if ((metBewijs || data.mens_nodig) && window.turnstile) turnstile.reset();
+      return { r, data };
+    }
+
+    function fout(tekst) { $("melding").innerHTML = `<div class="melding rood">${esc(tekst)}</div>`; }
+
+    let d = null, geladen = false;
+    function blokHtml(b, i, j) {
+      return `<div class="blok"><div class="balk"><span>${esc(b.label)}</span><span><button type="button" data-kopie="${i}.${j}">Kopieer</button>${b.bestand ? ` <button type="button" class="licht" data-bestand="${i}.${j}">Download als bestand</button>` : ""}</span></div><pre>${esc(b.tekst)}</pre></div>`;
+    }
+    function toon() {
+      if (d.bedrijf) $("titel").textContent = `De nieuwe teksten voor ${d.bedrijf}`;
+      const n = d.onderdelen.length;
+      $("uitleg").textContent = `Je plaatst ${n === 1 ? "1 tekst" : `${n} teksten`} zelf op je website. Hieronder staat per tekst wat je doet. Deze uitleg is voor: ${d.systeem}. Gebruik je iets anders, of kom je er niet uit? Mail me gerust.`;
+      $("vooraf").innerHTML = `<div class="kaart"><h2>Voordat je begint</h2><ul>${d.vooraf.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
+      $("stappen").innerHTML = d.onderdelen.map((o, i) => `<section class="kaart" data-stap="${esc(o.id)}"><h2>${i + 1}. ${esc(o.titel)}</h2>${o.waarom ? `<p class="sub">${esc(o.waarom)}</p>` : ""}
+        <ol>${o.stappen.map(s => `<li>${esc(s)}</li>`).join("")}</ol>${o.blokken.map((b, j) => blokHtml(b, i, j)).join("")}<p><strong>Nakijken:</strong> ${esc(o.check)}</p></section>`).join("");
+      $("extra").innerHTML = d.extra.length ? `<div class="kaart"><h2>Dit kun je zelf nog verbeteren</h2><p class="sub">Hier hoort geen kant-en-klare tekst bij.</p><ul>${d.extra.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+      const eerder = d.gemeld ? d.gemeld.onderdelen : [];
+      $("vinkjes").innerHTML = d.onderdelen.map(o => `<label class="vink"><input type="checkbox" value="${esc(o.id)}" ${eerder.includes(o.id) ? "checked" : ""}>${esc(o.titel)}</label>`).join("");
+      $("datum").max = d.vandaag; $("datum").min = d.vanaf; $("datum").value = d.gemeld ? d.gemeld.datum : d.vandaag;
+      $("formulier").classList.toggle("verborgen", !d.kan_melden);
+      if (d.klaar) $("melding").innerHTML = `<div class="melding groen">Alles is nagekeken. Ik meet na 4 en na 12 weken en stuur je de uitkomst.</div>`;
+      else if (d.gemeld) $("melding").innerHTML = `<div class="melding groen">Je hebt gemeld dat de teksten online staan. Ik kijk het na. Klopt er iets niet, dan kun je onderaan opnieuw melden.</div>`;
+      $("inhoud").classList.remove("verborgen");
+    }
+    const blokVan = (x) => { const [i, j] = x.split(".").map(Number); return d.onderdelen[i].blokken[j]; };
+    $("stappen").addEventListener("click", async (e) => {
+      const k = e.target.closest("[data-kopie]"), f = e.target.closest("[data-bestand]");
+      if (k) {
+        try { await navigator.clipboard.writeText(blokVan(k.dataset.kopie).tekst); k.textContent = "Gekopieerd ✓"; }
+        catch { getSelection().selectAllChildren(k.closest(".blok").querySelector("pre")); k.textContent = "Kopieer de selectie zelf"; }
+        setTimeout(() => { k.textContent = "Kopieer"; }, 2500);
+      }
+      if (f) {
+        const b = blokVan(f.dataset.bestand), a = document.createElement("a"), u = URL.createObjectURL(new Blob([b.tekst], { type: "text/plain;charset=utf-8" }));
+        a.href = u; a.download = b.bestand; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000);
+      }
+    });
+    async function laden() {
+      if (geladen) return;
+      if (!/^[A-Za-z0-9_-]{32}$/.test(code)) { $("uitleg").textContent = ""; fout("Deze link is niet compleet. Kopieer de hele link uit de mail, of mail me even."); return; }
+      geladen = true;
+      try {
+        const { r, data } = await naarWorker("/plaatsen/uitleg", { code });
+        if (!r.ok) { geladen = r.status !== 403; $("uitleg").textContent = ""; fout(data.fout || "Er ging iets mis. Probeer het later nog eens."); return; }
+        $("melding").innerHTML = ""; d = data; toon();
+      } catch { geladen = false; $("uitleg").textContent = ""; fout("De verbinding lukte niet. Ververs de pagina en probeer het opnieuw."); }
+    }
+    $("formulier").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const formfout = (t) => { $("formfout").innerHTML = `<div class="melding rood">${esc(t)}</div>`; };
+      const onderdelen = [...document.querySelectorAll("#vinkjes input:checked")].map(x => x.value), knop = $("verstuur");
+      if (!onderdelen.length) { formfout("Vink eerst aan welke teksten je geplaatst hebt."); return; }
+      $("formfout").innerHTML = ""; knop.disabled = true; knop.textContent = "Versturen…";
+      try {
+        const { r, data } = await naarWorker("/plaatsen/klaar", { code, datum: $("datum").value, onderdelen, opmerking: $("opmerking").value });
+        if (!r.ok) formfout(data.fout || "Melden lukte niet. Probeer het zo nog eens.");
+        else { $("formulier").classList.add("verborgen"); $("melding").innerHTML = `<div class="melding groen"><strong>Dank je wel!</strong> Ik kijk na of alles goed staat. Daarna meet ik na 4 en na 12 weken en stuur ik je de uitkomst.</div>`; $("melding").scrollIntoView({ block: "center" }); }
+      } catch { formfout("De verbinding lukte niet. Probeer het zo nog eens."); }
+      knop.disabled = false; knop.textContent = "Melden dat ze online staan";
+    });
+
+    // Laden zodra Turnstile klaar is; staat Turnstile uit of laadt hij niet, dan na 3 seconden toch proberen.
+    window.mensKlaar = () => laden();
+    setTimeout(laden, 3000);
+  </script>
+</body>
+</html>

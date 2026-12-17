@@ -278,8 +278,10 @@ const STANDAARD = {
   },
   vaste_minuten: { rapport: 30, opvolgen: 15, oplevering_extra: 30 },
 };
-// Pakketten die je kunt aanbieden. "Zelf plaatsen" komt erbij als de plaatsingsuitleg er is (v69); de worker kent dezelfde lijst (src/akkoord.js).
-const PAKKETTEN = { introductie: ["Introductie"], compleet: ["Compleet"] };
+// Pakketten die je kunt aanbieden. Bij "zelf" (v69) plaatst de klant de teksten. De worker kent dezelfde lijst (src/akkoord.js).
+const PAKKETTEN = { introductie: ["Introductie"], compleet: ["Compleet"], zelf: ["Zelf plaatsen"] };
+/** v69: plaatst deze klant zelf? Zelfde regel als isZelf in src/plaatsen.js. */
+const isZelf = (l) => l.opgeleverd_op ? l.levering === "zelf" : (l.offerte ? l.offerte.pakket : l.pakket_keuze) === "zelf";
 // Onderdelen van het werk, belangrijkste eerst (de bovenste drie komen in de mail), en welk verbeterpunt erbij hoort.
 const VOLGORDE = ["tekst", "schema", "mobiel", "https", "llms", "reviews", "robots", "titel", "meta", "contact", "sitemap"];
 const ONDERDEEL_VAN = {
@@ -393,6 +395,7 @@ async function api(pad, body) {
 // =====================================================================
 function geschatteMinuten(l) {
   if (l.uren_handmatig) return Math.round(parseFloat(l.uren_handmatig) * 60);
+  if (isZelf(l)) return Math.max(60, inst.vaste_minuten.oplevering_extra);   // v69: teksten nakijken en de uitleg goedkeuren; de klant plaatst zelf
   const punten = (l.rapport && l.rapport.punten) || [];
   const som = punten.reduce((s, p) => s + (inst.minuten[p.naam] ?? 30), 0);
   return Math.max(60, som + inst.vaste_minuten.oplevering_extra);
@@ -425,10 +428,11 @@ function offerteHtml(l, o) {
     ${o.oud ? `<div class="melding oranje">Deze offerte ging de deur uit vóór de vaste pakketten. Vul bij Gegevens de afgesproken prijs in, dan telt hij mee in je overzicht.</div>` : ""}
     ${o.regels.length && !o.vast && !vasteVragen(l) ? `<div class="melding oranje">Er zijn nog geen meetvragen goedgekeurd. Doe dat eerst, dan staan ze in de offertemail.</div>` : ""}
     ${!o.regels.length ? '<p class="klein">Geen verbeterpunten om te offreren.</p>' : `
-    <label>${o.vast ? "Pakket voor een nieuwe versie van de mail" : "Pakket"}<select id="pakketkeuze">${Object.entries(PAKKETTEN).map(([k, [t]]) => `<option value="${k}" ${k === o.pakket ? "selected" : ""}>${t} (${euro(inst.pakketten[k])})</option>`).join("")}<option disabled>Zelf plaatsen (komt later)</option></select></label>
+    <label>${o.vast ? "Pakket voor een nieuwe versie van de mail" : "Pakket"}<select id="pakketkeuze">${Object.entries(PAKKETTEN).map(([k, [t]]) => `<option value="${k}" ${k === o.pakket ? "selected" : ""}>${t} (${euro(inst.pakketten[k])})</option>`).join("")}</select></label>
     <p style="margin:8px 0"><strong>${euro(o.prijs)}</strong> excl. btw, eenmalig${o.eigen ? ` <span class="klein">(je eigen prijs bij Gegevens, in plaats van ${euro(inst.pakketten[o.pakket])})</span>` : ""}</p>
     ${o.pakket === "introductie" && !o.vast ? (!n.vrij ? `<div class="melding oranje">${inst.intro_aan ? `De introductie is vol: ${n.klanten} van ${n.max} plekken bezet.` : "De introductie staat uit bij Instellingen."} Kies liever Compleet.</div>`
       : `<p class="klein">Introductie: ${n.klanten} van ${n.max} plekken bezet, ${n.open} ${n.open === 1 ? "offerte staat" : "offertes staan"} nog open.${n.open >= n.vrij ? " <strong>Let op:</strong> zeggen ze allemaal ja, dan is er voor deze klant geen plek meer." : ""}</p>`) : ""}
+    ${o.pakket === "zelf" ? `<p class="klein">De klant plaatst alles zelf, met een uitleg stap voor stap. De nameting begint pas als de teksten online staan.</p>` : ""}
     <p class="klein">Dit zit erin:</p><ul style="margin:4px 0 0 20px">${o.regels.map(x => `<li>${esc(x.naam)}</li>`).join("")}</ul>`}</div>`;
 }
 
@@ -454,7 +458,7 @@ function taken() {
                    start, deadline: plusWerkdagen(start, 1) });
     } else if (l.status === "akkoord" || l.status === "in_uitvoering") {
       const akkoord = begin(l.akkoord_op || l.bijgewerkt || l.tijd);
-      lijst.push({ ...basis, soort: "uitvoeren", titel: "Verbeteringen uitvoeren + opleveren", minuten: geschatteMinuten(l),
+      lijst.push({ ...basis, soort: "uitvoeren", titel: isZelf(l) ? "Teksten en plaatsingsuitleg klaarmaken" : "Verbeteringen uitvoeren + opleveren", minuten: geschatteMinuten(l),
                    start: akkoord, deadline: plusWerkdagen(akkoord, inst.termijn_uitvoering) });
     }
     // Na de oplevering: geen herscan meer (vervalt 13-12-2026). De nameting na 4 en 12 weken doet de worker zelf.
@@ -564,7 +568,10 @@ function mails(l) {
     prijs: euro(o.prijs), akkoorddatum: langeDatum(akkoordDatum(l.rapport_verstuurd_op || new Date())),
     opleverdatum: lever ? langeDatum(lever) : "",
   };
-  const klaarZin = lever ? "Dan is het uiterlijk {opleverdatum} klaar." : `Dan is het binnen ${inst.termijn_uitvoering} werkdagen na je akkoord klaar.`;
+  // v69: in de offerte telt het gekozen pakket, in de oplevermail hoe deze klant echt geleverd krijgt.
+  const bodZelf = o.pakket === "zelf", zelf = isZelf(l), wat = bodZelf ? "Dan heb je alles" : "Dan is het";
+  if (zelf && l.plaats_link) velden.plaatslink = l.plaats_link;   // nog geen link: het invulveld blijft staan en goedkeuren kan niet
+  const klaarZin = `${wat} ${lever ? "uiterlijk {opleverdatum}" : `binnen ${inst.termijn_uitvoering} werkdagen na je akkoord`} ${bodZelf ? "in huis" : "klaar"}.`;
   const alle = {
     rapport: {
       onderwerp: "Je AI-Spiegel rapport voor {bedrijf}",
@@ -572,8 +579,9 @@ function mails(l) {
         "Je score is {score} van de 100." + (aiZin ? " {ai_zin}" : "") + (gZin ? "\n\n" + gZin : "") + "\n\n" +
         (o.regels.length
           ? "Dit zou ik als eerste verbeteren:{verbeterpunten}\n\n" +
-            "Ik kan dit voor je regelen voor {prijs} excl. btw, eenmalig. Jij beantwoordt een paar korte vragen en keurt de teksten goed, de rest doe ik. " +
-            "Na 4 en na 12 weken stel ik dezelfde vragen opnieuw aan ChatGPT en Claude, zodat je ziet wat het doet. " +
+            (bodZelf ? "Ik maak alle teksten en codes voor je klaar voor {prijs} excl. btw, eenmalig. Jij beantwoordt een paar korte vragen en zet daarna alles zelf op je website. Je krijgt een uitleg die je stap voor stap kunt volgen. "
+              : "Ik kan dit voor je regelen voor {prijs} excl. btw, eenmalig. Jij beantwoordt een paar korte vragen en keurt de teksten goed, de rest doe ik. ") +
+            `${bodZelf ? "Staan de teksten online? Dan stel ik 4 en 12 weken daarna" : "Na 4 en na 12 weken stel ik"} dezelfde vragen opnieuw aan ChatGPT en Claude, zodat je ziet wat het doet. ` +
             "Een plek in hun antwoorden kan niemand beloven, maar we vergroten de kans en meten het eerlijk.\n\n" +
             (vasteVragen(l) ? `Dit zijn de vaste vragen waarop ik meet, voor en na:\n${vasteVragen(l).map(v => `- ${v.vraag}`).join("\n")}\n` +
               "Je ziet straks hoe vaak je genoemd wordt en op welke plek.\n\n" : "") +
@@ -586,7 +594,13 @@ function mails(l) {
         "Als je wilt, loop ik het in 10 minuten met je door aan de telefoon. Laat maar weten wanneer het je uitkomt.\n\n" +
         "Geen interesse? Dat is ook prima, dan hoor ik dat graag. Dan stuur ik je verder niets." + ondertekening,
     },
-    oplevering: {
+    oplevering: zelf ? {
+      onderwerp: "Klaar om te plaatsen: de nieuwe teksten voor {bedrijf}",
+      tekst: "Hoi {voornaam},\n\nDe nieuwe teksten voor {website} zijn klaar. Je vindt ze hier, met een uitleg stap voor stap:\n{plaatslink}\n\n" +
+        "Lees de teksten eerst rustig door. Klopt er iets niet, plaats die tekst dan nog niet en mail me.\n\n" +
+        "Staat alles online? Meld het dan onderaan die pagina. Ik kijk het na. 4 en 12 weken later stel ik dezelfde vragen opnieuw aan ChatGPT en Claude, en ik stuur je allebei de keren de uitkomst, ook als het tegenvalt.\n\n" +
+        "Kom je er niet uit? Mail me gerust. Stuur nooit je wachtwoord mee, dat heb ik niet nodig.\n\nDe factuur stuur ik je apart." + ondertekening,
+    } : {
       onderwerp: "Klaar: de nieuwe teksten voor {bedrijf} staan online",
       tekst: "Hoi {voornaam},\n\nDe nieuwe teksten voor {website} staan online.\n\n" +
         "Over 4 weken stel ik dezelfde vragen opnieuw aan ChatGPT en Claude, en na 12 weken nog een keer. Ik stuur je allebei de keren de uitkomst, ook als het tegenvalt.\n\n" +
@@ -978,7 +992,7 @@ function toonInstellingen() {
       </div>
       <div class="kaart"><h2 style="margin-top:0">Pakketten en prijzen (excl. btw)</h2>
         <div class="raster" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
-          ${[["introductie", "Introductie (€)"], ["compleet", "Compleet (€)"], ["zelf", "Zelf plaatsen (€, nog niet aan te bieden)"]].map(([k, t]) => `<label>${t}<input type="number" min="1" max="20000" step="1" required name="pakket_${k}" value="${inst.pakketten[k]}"></label>`).join("")}
+          ${[["introductie", "Introductie (€)"], ["compleet", "Compleet (€)"], ["zelf", "Zelf plaatsen (€)"]].map(([k, t]) => `<label>${t}<input type="number" min="1" max="20000" step="1" required name="pakket_${k}" value="${inst.pakketten[k]}"></label>`).join("")}
           <label>Introductie voor de eerste … klanten<input type="number" min="0" max="100" step="1" name="intro_max" value="${inst.intro_max}"></label>
         </div>
         <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" name="intro_aan" style="width:auto" ${inst.intro_aan ? "checked" : ""}> Introductie aanbieden</label>
@@ -1232,6 +1246,9 @@ window.openLead = function (id) {
     <h2>Verbeterpakket <span class="klein">(bouw-agent)</span></h2>
     <div id="pakketvak"><p class="klein">Pakket laden…</p></div>
 
+    ${isZelf(l) ? `<h2>Plaatsingsuitleg <span class="klein">(de klant plaatst zelf)</span></h2>
+    <div id="plaatsenvak"><p class="klein">Laden…</p></div>` : ""}
+
     <h2>Intake <span class="klein">(intake-agent: vragen aan de klant)</span></h2>
     <div id="intakevak"><p class="klein">Laden…</p></div>
 
@@ -1401,7 +1418,7 @@ function mailVak(vak, id, soort, { onderwerp, tekst, merk = "", offerte: bod = n
   const vervallen = !!a && !a.verstuurd_op && a.sjabloon !== sjabloon;   // bijvoorbeeld een andere prijs of datum
   if (a && !c && !vervallen) {
     el.innerHTML = `<div class="melding groen">${a.verstuurd_op ? `✓ Verstuurd op ${esc(a.verstuurd_op)} (goedgekeurd op ${esc(a.goed_op)})` : `✓ Goedgekeurd op ${esc(a.goed_op)}. Verstuur hem nu zelf.`}</div>
-      <p class="klein">Onderwerp: <strong>${esc(a.onderwerp)}</strong></p><pre>${esc(a.tekst)}</pre>
+      <p class="klein">Onderwerp: <strong>${esc(a.onderwerp)}</strong></p><pre style="overflow-wrap:anywhere">${esc(a.tekst)}</pre>
       <div class="rij" style="margin-top:8px">${a.verstuurd_op ? (soort === "verslag" ? "" : `<button class="licht klein m-nieuw">Nieuwe versie maken</button>`)
         : `<button class="klein m-kopie">Kopieer tekst</button>
         ${l.email ? `<a class="knop licht klein" href="mailto:${esc(l.email)}?subject=${encodeURIComponent(a.onderwerp)}&body=${encodeURIComponent(a.tekst)}">Open in Mail</a>` : ""}
@@ -1447,7 +1464,8 @@ function pakketStand(p) {
   if (!met.length) return "";
   return `<div class="kaart" style="margin:10px 0"><strong>${n} van ${met.length} goedgekeurd door jou</strong>
     <div class="klein">Keur elke tekst goed die je wilt gebruiken. Daarna kun je hem kopiëren, aan de klant laten zien en plaatsen.</div>
-    ${akkoord.klant_geldig ? `<div class="melding groen" style="margin:8px 0 0">✓ De klant keurde deze teksten goed op ${esc(akkoord.klant.op)} (${esc(HOE[akkoord.klant.hoe] || "")}). Je kunt ze plaatsen. <button class="licht klein" id="klantweg">Klopt niet</button></div>`
+    ${isZelf(leads.find(x => x.id === openKlant) || {}) ? (n ? `<p class="klein" style="margin-top:8px">Deze klant plaatst zelf. Maak hieronder de plaatsingsuitleg; daarin leest de klant alle teksten.</p>` : "")
+      : akkoord.klant_geldig ? `<div class="melding groen" style="margin:8px 0 0">✓ De klant keurde deze teksten goed op ${esc(akkoord.klant.op)} (${esc(HOE[akkoord.klant.hoe] || "")}). Je kunt ze plaatsen. <button class="licht klein" id="klantweg">Klopt niet</button></div>`
       : n ? `${akkoord.klant ? `<div class="melding oranje" style="margin:8px 0 0">Het akkoord van de klant van ${esc(akkoord.klant.op)} geldt niet meer: je teksten zijn daarna veranderd.</div>` : ""}
         <div class="rij" style="margin-top:8px"><span>Heeft de klant de goedgekeurde teksten ook goedgekeurd?</span>
         <select id="klanthoe" aria-label="Hoe liet de klant het weten?" style="width:auto"><option value="">Kies hoe…</option>${Object.entries(HOE).map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select>
@@ -1469,6 +1487,46 @@ window.onderdeelGoed = async function (id, i, actie, knop) {
 // VERBETERPAKKET (bouw-agent + controle-agent in de worker)
 // =====================================================================
 const PSTATUS = { klaar: ["Klaar", "var(--accent)"], controleren: ["Even controleren", "var(--oranje)"], handmatig: ["Handwerk", "var(--grijs)"] };
+
+// =====================================================================
+// PLAATSINGSUITLEG (v69): de klant plaatst zelf. De worker (src/plaatsen.js) maakt de uitleg en bewaakt de volgorde.
+// =====================================================================
+async function laadPlaatsen(id, platform = "") {
+  if (!$("plaatsenvak")) return;
+  try { const d = await api("plaatsen?id=" + encodeURIComponent(id) + (platform ? "&platform=" + platform : "")); if (openKlant === id && $("plaatsenvak")) toonPlaatsen(id, d); }
+  catch (e) { if (openKlant === id && $("plaatsenvak")) $("plaatsenvak").innerHTML = `<div class="melding rood">${esc(e.message)}</div>`; }
+}
+const dagTekst = (d) => langeDatum(new Date(d.slice(0, 10) + "T12:00:00"));
+function toonPlaatsen(id, d) {
+  const el = $("plaatsenvak"), u = d.uitleg, g = d.gemeld, vink = (x) => (d.geplaatst_op ? d.geplaatste : g ? g.onderdelen : []).includes(x);
+  const l = leads.find(x => x.id === id) || {};
+  const uitleg = !u ? `<p class="klein">Keur eerst de teksten in het verbeterpakket goed. Daarna maakt het dashboard hier de uitleg.</p>` : `
+    ${d.geplaatst_op ? "" : `<label>Systeem van de website<select id="pl-systeem">${Object.entries(d.platforms).map(([k, t]) => `<option value="${k}" ${k === u.platform ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`}
+    <details ${d.goedgekeurd || d.geplaatst_op ? "" : "open"}><summary>De uitleg met ${u.onderdelen.length} ${u.onderdelen.length === 1 ? "tekst" : "teksten"}</summary><pre id="pl-tekst" style="max-height:420px;overflow:auto">${esc(u.tekst)}</pre></details>`;
+  el.innerHTML = `
+    ${d.geplaatst_op ? `<div class="melding groen">✓ Online sinds ${esc(dagTekst(d.geplaatst_op))}. Vanaf die dag tellen de 4 en 12 weken.</div>`
+      : d.geleverd ? (g ? `<div class="melding oranje">De klant meldde op ${esc(g.op)} dat de teksten online staan. Kijk het na (bijvoorbeeld met de controle-agent) en bevestig de datum.</div>` : `<div class="melding blauw">De uitleg is verstuurd. We wachten tot de klant meldt dat de teksten online staan.</div>`) : ""}
+    ${g && g.opmerking ? `<div class="kaart" style="margin:8px 0"><strong>Opmerking van de klant</strong><div style="overflow-wrap:anywhere">${esc(g.opmerking)}</div></div>` : ""}
+    ${d.vervallen && !d.geplaatst_op ? `<div class="melding oranje">De teksten zijn veranderd na je goedkeuring. De link toont nog de oude versie. Lees de uitleg opnieuw en keur hem goed.</div>` : ""}
+    ${d.goedgekeurd && !d.geleverd ? `<div class="melding groen">✓ Goedgekeurd op ${esc(d.goed_op)}. De link staat in de mail 'Oplevering'. Keur die goed en verstuur hem zelf.</div>` : ""}
+    ${uitleg}
+    <div class="rij" style="margin-top:8px">${u && !d.goedgekeurd && !d.geplaatst_op ? `<button class="klein" id="pl-goed">Uitleg goedkeuren</button>` : ""}
+      ${d.link ? `<a class="knop licht klein" href="${esc(d.link)}" target="_blank" rel="noopener">Bekijk als klant</a>` : ""}
+      ${d.link && !d.geplaatst_op ? `<button class="licht klein" id="pl-weg">Link intrekken</button>` : ""}</div>
+    ${d.geleverd && d.verstuurd.length && !l.nameting ? `<form id="pl-vorm" class="kaart" style="margin-top:10px"><strong>${d.geplaatst_op ? "Datum of teksten verbeteren" : "Wat staat er online?"}</strong>
+      ${d.verstuurd.map(o => `<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" style="width:auto;margin-top:4px" value="${esc(o.id)}" ${vink(o.id) ? "checked" : ""}><span>${esc(o.titel)}</span></label>`).join("")}
+      <label>Online sinds<input type="date" id="pl-datum" min="${esc(d.vanaf)}" max="${esc(d.vandaag)}" value="${esc(d.geplaatst_op ? d.geplaatst_op.slice(0, 10) : g ? g.datum : "")}"></label>
+      <div class="rij" style="margin-top:8px"><button type="submit" class="klein">${d.geplaatst_op ? "Opslaan" : "Nagekeken: datum vastleggen"}</button>${d.geplaatst_op ? `<button type="button" class="licht klein" id="pl-niet">Toch niet geplaatst</button>` : ""}</div></form>` : ""}`;
+  const doe = async (actie, extra, knop) => {
+    if (knop) knop.disabled = true;
+    try { await api("plaatsen", { id, actie, ...extra }); await laden(); opnieuwOpen(id, "plaatsenvak"); } catch (e) { alert(e.message); if (knop) knop.disabled = false; }
+  };
+  if ($("pl-systeem")) $("pl-systeem").onchange = (e) => laadPlaatsen(id, e.target.value);
+  if ($("pl-goed")) $("pl-goed").onclick = (e) => { if (!nogBezig()) doe("goed", { platform: u.platform, tekst: u.tekst }, e.target); };
+  if ($("pl-weg")) $("pl-weg").onclick = (e) => { if (confirm("De link intrekken? De klant kan de uitleg dan niet meer openen.")) doe("intrekken", {}, e.target); };
+  if ($("pl-niet")) $("pl-niet").onclick = (e) => { if (confirm("De plaatsdatum weghalen? Er wordt dan nog niet gemeten.")) doe("niet_geplaatst", {}, e.target); };
+  if ($("pl-vorm")) $("pl-vorm").onsubmit = (e) => { e.preventDefault(); doe("geplaatst", { datum: $("pl-datum").value, onderdelen: [...e.target.querySelectorAll("input:checked")].map(x => x.value) }, e.submitter); };
+}
 
 async function laadPakket(id) {
   try { const [d] = await Promise.all([api("pakket?id=" + encodeURIComponent(id)), akkoordWacht]); if (openKlant === id) toonPakket(id, d.pakket); }
@@ -1499,6 +1557,7 @@ function bewijsLijst(bewijs) {
 }
 function toonPakket(id, p) {
   if (!$("pakketvak")) return;
+  laadPlaatsen(id);   // v69: de uitleg volgt de goedgekeurde teksten
   if (!p) {
     $("pakketvak").innerHTML = `<p class="klein">De bouw-agent maakt alle verbeteringen kant-en-klaar uit de site zelf. De controle-agent haalt er alles uit wat niet op de site staat.</p>
       <button id="pakketknop" onclick="maakPakket('${id}')">Maak verbeterpakket</button>`;
@@ -1618,6 +1677,7 @@ function plaatsingHtml(l) {
 function toonNameting(id, d) {
   const nm = d.nameting, l = leads.find(x => x.id === id) || {};
   const volgende = d.volgende ? `Volgende geplande nameting: week ${d.volgende.week} (${esc(d.volgende.datum)}), automatisch.`
+    : isZelf(l) && !l.geplaatst_op ? "De klant plaatst zelf. De nameting wordt gepland zodra je vastlegt sinds wanneer de teksten online staan."
     : l.opgeleverd_op ? "Alle geplande nametingen zijn gedaan." : "Nog geen nameting gepland: zet de status op opgeleverd (met datum).";
   const stats = d.stats && d.stats.verstuurd ? `<p class="klein">Verslagen verstuurd: ${d.stats.verstuurd}, waarvan ${d.stats.ongewijzigd} zonder aanpassing.</p>` : "";
   const metingen = ((nm && nm.metingen) || []).slice().reverse().map((m, i) => {
