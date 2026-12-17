@@ -556,7 +556,6 @@ function mails(l) {
   const bedrijf = r.naam || l.bedrijf || "je bedrijf";
   const site = r.website || l.website || "";
   const o = offerte(l);
-  const lever = eerstMogelijkeOplevering(geschatteMinuten(l));
   const ondertekening = "\n\nGroet,\nNoah\nOndrix";
   // Eerste zin van de AI-check ("Claude noemt je bij 0 van de 3 vragen."), als die er is.
   const aiZin = ((l.ai || "").match(/^[^.]*\d+ van de \d+[^.]*\./) || [""])[0].replace(/vragen\.$/, "klantvragen die ik stelde.").replace(/\((\d+) vragen?, elk/, "($1 klantvragen, elk");
@@ -566,16 +565,17 @@ function mails(l) {
     voornaam, bedrijf, website: site.replace(/^https?:\/\/(www\.)?|\/$/g, ""), score: r.score ?? "?", ai_zin: aiZin,
     verbeterpunten: "\n" + o.regels.slice(0, 3).map(x => `- ${x.naam}`).join("\n"),
     prijs: euro(o.prijs), akkoorddatum: langeDatum(akkoordDatum(l.rapport_verstuurd_op || new Date())),
-    opleverdatum: lever ? langeDatum(lever) : "",
   };
   // v69: in de offerte telt het gekozen pakket, in de oplevermail hoe deze klant echt geleverd krijgt.
   const bodZelf = o.pakket === "zelf", zelf = isZelf(l), wat = bodZelf ? "Dan heb je alles" : "Dan is het";
   if (zelf && l.plaats_link) velden.plaatslink = l.plaats_link;   // nog geen link: het invulveld blijft staan en goedkeuren kan niet
-  const klaarZin = `${wat} ${lever ? "uiterlijk {opleverdatum}" : `binnen ${inst.termijn_uitvoering} werkdagen na je akkoord`} ${bodZelf ? "in huis" : "klaar"}.`;
+  // 17-12-2026: geen vaste opleverdatum meer. Die ging uit van akkoord vandaag en kon vóór de akkoorddatum liggen.
+  const dagen = Math.max(1, Math.round(inst.termijn_uitvoering) || 5);
+  const klaarZin = `${wat} binnen ${dagen} ${dagen === 1 ? "werkdag" : "werkdagen"} na je akkoord ${bodZelf ? "in huis" : "klaar"}.`;
   const alle = {
     rapport: {
       onderwerp: "Je AI-Spiegel rapport voor {bedrijf}",
-      tekst: "Hoi {voornaam},\n\nDank je voor je aanvraag. Ik heb {website} bekeken en de AI-check gedaan.\n\n" +
+      tekst: "Hoi {voornaam},\n\nDank je voor je aanvraag. Ik heb {website} bekeken" + (aiZin ? " en de AI-check gedaan" : "") + ".\n\n" +   // zonder uitslag noemen we de check niet
         "Je score is {score} van de 100." + (aiZin ? " {ai_zin}" : "") + (gZin ? "\n\n" + gZin : "") + "\n\n" +
         (o.regels.length
           ? "Dit zou ik als eerste verbeteren:{verbeterpunten}\n\n" +
