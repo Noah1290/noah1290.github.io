@@ -147,7 +147,7 @@
     .site .stip { width: 10px; height: 10px; border-radius: 50%; background: var(--rand); margin-top: 7px; flex-shrink: 0; }
     .site .stip.aan { background: var(--accent); }
     .site .stip.uit { background: var(--rood); }
-    code.cmd { display: block; background: var(--donker); color: #d7f5e9; padding: 10px 12px; border-radius: 8px; font-size: 0.82rem; white-space: pre-wrap; margin: 6px 0; }
+    code.cmd { display: block; background: var(--donker); color: #d7f5e9; padding: 10px 12px; border-radius: 8px; font-size: 0.82rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; }
 
     /* Inloggen */
     .inlog { max-width: 420px; margin: 12vh auto; }
@@ -861,7 +861,7 @@ const SITES = [
   ] },
   { groep: "Achterkant van de scan", items: [
     { naam: "Scan-backend (worker)", url: WORKER_URL + "/", wat: "Moet 'AI-Spiegel scan draait' zeggen.", check: WORKER_URL + "/" },
-    { naam: "Cloudflare: je worker", url: "https://dash.cloudflare.com/?to=/:account/workers/services/view/ai-spiegel/production", wat: "Edit code → plakken → Deploy. Bij Settings: variabelen, geheimen en koppelingen." },
+    { naam: "Cloudflare: je worker", url: "https://dash.cloudflare.com/?to=/:account/workers/services/view/ai-spiegel/production", wat: "Live zetten doe je via de terminal (zie 'Snel live zetten'), nooit via Edit code. Bij Settings: variabelen, geheimen en koppelingen." },
     { naam: "Cloudflare: Browser Run", url: "https://dash.cloudflare.com", wat: "Links in het menu: Compute → Browser Run. Gebruik van de browser (screenshots en JavaScript-sites). Gratis: 10 minuten per dag." },
     { naam: "Cloudflare: KV-opslag", url: "https://dash.cloudflare.com/?to=/:account/workers/kv/namespaces", wat: "Waar aanvragen, pakketten, controles en screenshots bewaard worden (ai-spiegel-leads)." },
   ] },
@@ -909,15 +909,17 @@ function toonSites() {
         <div class="klein">${esc(s.wat)}</div></div></div>`).join("")}</div>`).join("")}</div>
     <div class="kaart">
       <h2 style="margin-top:0">Snel live zetten</h2>
-      <p class="klein">Website aangepast in <code>noah-website</code>? Plak dit in je terminal:</p>
-      <code class="cmd">cp ~/Documents/projecten/noah-website/{index.html,scan.html,privacy.html,hq.html,llms.txt} ~/Documents/projecten/noah1290.github.io/ && cd ~/Documents/projecten/noah1290.github.io && git add -A && git commit -m "Update" && git push</code>
+      <p class="klein">Pas doen als de pull request <strong>gemerged</strong> is en de test op GitHub <strong>groen</strong> is. Plak de opdrachten één voor één in je terminal. Zie je een foutmelding? Stop dan en vraag Claude Code.</p>
+      <p class="klein" style="margin-top:10px"><strong>1. Haal de laatste versie op.</strong> Je ziet het versienummer. Staat er een regel die met <code>M</code> begint, dan is er nog werk niet af: niet verdergaan.</p>
+      <code class="cmd" id="live-ophalen">cd ~/Documents/projecten/noah-website && git checkout main && git pull --ff-only origin main && git status --short && grep 'const VERSIE' ai-spiegel-worker/src/instellingen.js</code>
       <button class="licht klein" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent)">Kopieer</button>
-      <p class="klein" style="margin-top:10px">Scan-backend aangepast? Open de code in VS Code en plak hem in Cloudflare (Edit code → Deploy):</p>
-      <code class="cmd">code ~/Documents/projecten/noah-website/ai-spiegel-worker/worker.js</code>
+      <p class="klein" style="margin-top:10px"><strong>2. Zet de worker live.</strong> Alleen nodig als de worker is veranderd. Goed is: <code>Current Version ID</code>.</p>
+      <code class="cmd" id="live-worker">cd ~/Documents/projecten/noah-website/ai-spiegel-worker && npx wrangler deploy</code>
       <button class="licht klein" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent)">Kopieer</button>
-      <p class="klein" style="margin-top:10px">Welke versie staat er op je Mac? (vergelijk met wat in Cloudflare staat)</p>
-      <code class="cmd">grep -n 'const VERSIE' ~/Documents/projecten/noah-website/ai-spiegel-worker/worker.js</code>
+      <p class="klein" style="margin-top:10px"><strong>3. Zet de website en dit dashboard live.</strong> Duurt daarna tot 10 minuten. Zie je <code>nothing to commit</code>, dan was alles al online.</p>
+      <code class="cmd" id="live-website">cd ~/Documents/projecten/noah1290.github.io && git pull --ff-only origin main && cp ~/Documents/projecten/noah-website/{index,scan,privacy,intake,plaatsen,hq}.html ~/Documents/projecten/noah-website/llms.txt ~/Documents/projecten/noah-website/manifest.webmanifest . && mkdir -p assets && cp ~/Documents/projecten/noah-website/assets/* assets/ && git add -A && git commit -m "Website bijgewerkt" && git push origin main</code>
       <button class="licht klein" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent)">Kopieer</button>
+      <p class="klein" style="margin-top:10px">Plak nooit zelf code in Cloudflare (Edit code): de worker bestaat uit losse bestanden en werkt dan niet meer.</p>
     </div>
     <div class="kaart" id="testronde">
       <h2 style="margin-top:0">Testronde: de scan nakijken op echte sites</h2>
