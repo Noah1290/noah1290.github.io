@@ -789,7 +789,8 @@ function toonAanvragen() {
     return `<tr>
       <td><a href="#" onclick="openLead('${l.id}');return false"><strong>${esc(r.naam || l.bedrijf || l.naam)}</strong></a>
         <div class="klein">${esc(l.naam)}${l.email ? " · " + esc(l.email) : ""}</div>
-        <div class="klein">${new Date(l.tijd).toLocaleDateString("nl-NL")}${l.bron === "handmatig" ? " · handmatig" : ""}</div></td>
+        <div class="klein">${new Date(l.tijd).toLocaleDateString("nl-NL")}${l.bron === "handmatig" ? " · handmatig" : ""}</div>
+        ${l.wachtlijst ? '<span class="label grijs">wachtlijst</span> ' : ""}${l.interesse_dashboard ? '<span class="label groen">dashboard</span>' : ""}</td>
       <td>${r.score ?? l.score ?? "–"}</td>
       <td><select onchange="zetStatus('${l.id}', this.value)">${Object.entries(STATUS).map(([k, [t]]) => `<option value="${k}" ${k === (l.status || "nieuw") ? "selected" : ""}>${t}</option>`).join("")}</select></td>
       <td>${uren(geschatteMinuten(l))}${l.uren_handmatig ? ' <span class="klein">(eigen)</span>' : ""}</td>
@@ -1291,7 +1292,7 @@ window.openLead = function (id) {
     try { await api("lead", { id, wijzig: { specialisme: $("specialisme").value.trim() } }); await laden(); } catch (err) { alert(err.message); return; }
     opnieuwOpen(id, "plekvak");
   };
-  koppelTips(id);
+  koppelTips(id); koppelPlek(id);
   akkoordWacht = laadAkkoord(id);   // v66: eerst starten, pakket en nameting wachten hierop
   laadPakket(id);
   laadIntake(id);
@@ -1358,7 +1359,35 @@ function plekHtml(l) {
     ${l.plek ? `<div class="melding ${l.plek.niveau === "bezet" ? "rood" : "oranje"}">${esc(plekZin(l.plek))}</div>` : r.plaats && l.specialisme ? `<div class="melding groen">Geen andere klant met dit specialisme in ${esc(r.plaats)}.</div>` : ""}
     <form id="plekvorm" class="rij" style="align-items:flex-end"><label style="flex:1;min-width:180px">Specialisme<input id="specialisme" list="specialismen" maxlength="60" value="${esc(l.specialisme || "")}" placeholder="bijv. kantoren"></label><button type="submit" class="klein">Opslaan</button></form>
     <datalist id="specialismen">${info.opties.map(x => `<option value="${esc(x)}">`).join("")}</datalist>
-    ${!l.specialisme && info.voorstel.length ? `<p class="klein">Op de site gevonden: ${info.voorstel.map(esc).join(", ")}. Kies waar deze klant op gevonden wil worden.</p>` : ""}`;
+    ${!l.specialisme && info.voorstel.length ? `<p class="klein">Op de site gevonden: ${info.voorstel.map(esc).join(", ")}. Kies waar deze klant op gevonden wil worden.</p>` : ""}
+    ${plekStappen(l)}`;
+}
+/** v74: is de plek bezet, dan is er altijd een volgende stap (src/plek.js). Noah kiest; er wordt niets verstuurd. */
+function plekStappen(l) {
+  const k = l.plek_keuzes || { andere: [] }, r = l.rapport || {}, w = k.wacht, dash = l.interesse_dashboard;
+  if (k.klant) return `<p class="klein">${l.plek_vrij_op ? `Je gaf deze plek vrij op ${esc(l.plek_vrij_op)}. Een ander bedrijf mag hem nu krijgen.` : "Deze klant houdt zijn plek tot jij hem vrijgeeft."}</p>
+    <button class="licht klein" data-plekactie="vrijgeven" data-aan="${l.plek_vrij_op ? "nee" : "ja"}">${l.plek_vrij_op ? "Plek weer bezet maken" : "Plek vrijgeven"}</button>`;
+  if (!l.plek && !w && !dash) return "";
+  const vrij = k.andere.filter(x => x.stand === "vrij").sort((a, b) => b.op_site - a.op_site), rest = k.andere.filter(x => x.stand !== "vrij");
+  const naam = { bezet: "bezet", misschien: "misschien bezet", offerte: "offerte loopt" };
+  return `<h3 style="margin-top:14px">Wat kun je wel aanbieden?</h3>
+    ${w ? `<div class="melding ${w.vrij && !w.voor ? "groen" : "oranje"}">${w.vrij && !w.voor ? `De plek in ${esc(r.plaats)} is vrij en dit bedrijf staat vooraan. Neem contact op.` : `Op de wachtlijst sinds ${esc(new Date(l.wachtlijst.op).toLocaleDateString("nl-NL"))}${w.voor ? `, met ${w.voor} ${w.voor === 1 ? "bedrijf" : "bedrijven"} ervoor` : ""}. Komt de plek vrij, dan zie je dat bij "Wacht op jou".`}</div>` : ""}
+    ${k.andere.length ? `<p><strong>1. Een ander specialisme</strong><br>${vrij.length ? `Nog vrij in ${esc(r.plaats)}: ${vrij.map(x => `${esc(x.naam)}${x.op_site ? " (staat op de site)" : ""}`).join(", ")}.` : `In ${esc(r.plaats)} is geen ander specialisme zeker vrij.`}
+      ${rest.length ? `<br><span class="klein">Niet vrij of niet zeker: ${rest.map(x => `${esc(x.naam)} (${naam[x.stand]})`).join(", ")}.</span>` : ""}<br><span class="klein">Bied alleen aan wat dit bedrijf echt doet. Vul het hierboven in als je het afspreekt.</span></p>` : ""}
+    <p style="margin-bottom:4px"><strong>${k.andere.length ? "2" : "1"}. Een dashboard</strong> <span class="klein">(geen grens per plaats)</span></p>
+    <button class="licht klein" data-plekactie="dashboard" data-aan="${dash ? "nee" : "ja"}">${dash ? `✓ Interesse genoteerd op ${esc(dash)}. Weghalen` : "Interesse in een dashboard"}</button>
+    ${l.plek || w ? `<p style="margin:12px 0 4px"><strong>${k.andere.length ? "3" : "2"}. De wachtlijst</strong> <span class="klein">(als ze alleen de AI-Spiegel willen)</span></p>
+    <button class="licht klein" data-plekactie="wachtlijst" data-aan="${w ? "nee" : "ja"}">${w ? "Van de wachtlijst halen" : "Op de wachtlijst zetten"}</button>
+    <p class="klein">Doe je nu verder niets voor dit bedrijf? Zet de status dan op Afgewezen. De wachtlijst blijft gewoon werken.</p>` : ""}`;
+}
+function koppelPlek(id) {
+  document.querySelectorAll("[data-plekactie]").forEach(k => k.onclick = async () => {
+    const actie = k.dataset.plekactie, aan = k.dataset.aan === "ja";
+    if (actie === "vrijgeven" && aan && !confirm("Plek vrijgeven? Dan mag een ander bedrijf in deze plaats hetzelfde specialisme krijgen. Doe dit alleen als het zo met de klant is afgesproken.")) return;
+    k.disabled = true;
+    try { await api("plek", { id, actie, aan }); await laden(); } catch (e) { alert(e.message); k.disabled = false; return; }
+    opnieuwOpen(id, "plekvak");
+  });
 }
 const VRAAGSOORT = { algemeen: "Algemeen", specialisme: "Specialisme", werkgebied: "Werkgebied", kenmerk: "Kenmerk" };
 const plekTekst = (n) => n ? `, gemiddeld plek ${String(n).replace(".", ",")}` : "";
@@ -2202,7 +2231,9 @@ async function laadLeads() {
 }
 /** CSV lezen als UTF-8; lukt dat niet (oude Excel-export), dan als Windows-1252. */
 async function leesBestand(bestand) {
-  const buf = await bestand.arrayBuffer();
+  const buf = await bestand.arrayBuffer(), kop = new Uint8Array(buf.slice(0, 4));
+  // v73: een Excel-bestand (ook als het .csv heet) is geen tekst: dan een duidelijke uitleg in plaats van rare tekens.
+  if ((kop[0] === 0x50 && kop[1] === 0x4b) || (kop[0] === 0xd0 && kop[1] === 0xcf)) throw new Error("Dit is een Excel-bestand. Open het in Excel of Numbers, kies exporteren of opslaan als CSV, en lees dat bestand in.");
   try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch { return new TextDecoder("windows-1252").decode(buf); }
 }
 function batchHtml(b, redenen) {
@@ -2235,9 +2266,9 @@ function toonLeads(d, bericht = "") {
     <p class="sub">De lead-agent zoekt in een KvK-lijst de bedrijven die AI níet noemt terwijl concurrenten wél genoemd worden. Hij benadert niemand: jij beslist.</p>
     <div class="kaart">
       <h2>KvK-lijst inlezen</h2>
-      <p class="klein">CSV met minstens: KvK-nummer, naam, plaats, SBI, werkzame personen en NMI (adres met huisnummer en postcode zijn nodig voor de kaart; rechtsvorm en website mogen erbij).
+      <p class="klein">CSV met minstens: KvK-nummer, naam, plaats, SBI, werkzame personen en NMI (adres met huisnummer en postcode zijn nodig voor de kaart; rechtsvorm en domeinnaam mogen erbij).
         NMI en de stoplijst gaan altijd voor. Er gebeurt niets dat geld kost tot je op Start drukt.</p>
-      <div class="rij"><input type="file" id="lead-bestand" accept=".csv,text/csv" style="width:auto"><button id="lead-inlezen" class="klein">Inlezen</button></div>
+      <div class="rij"><input type="file" id="lead-bestand" accept=".csv,text/csv,.xlsx,.xls" style="width:auto"><button id="lead-inlezen" class="klein">Inlezen</button></div>
       <label class="klein"><input type="checkbox" id="lead-kvk"> Dit is het officiële bestand van de KvK, met de echte NMI-kolom (alleen dan mogen er kaarten van komen)</label>
       <div id="lead-melding"></div>
     </div>
