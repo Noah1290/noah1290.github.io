@@ -102,7 +102,7 @@
     function toon() {
       if (d.bedrijf) $("titel").textContent = `De nieuwe teksten voor ${d.bedrijf}`;
       const n = d.onderdelen.length;
-      $("uitleg").textContent = `Je plaatst ${n === 1 ? "1 tekst" : `${n} teksten`} zelf op je website. Hieronder staat per tekst wat je doet. Deze uitleg is voor: ${d.systeem}. Gebruik je iets anders, of kom je er niet uit? Mail me gerust.`;
+      $("uitleg").textContent = `Je plaatst ${n === 1 ? "1 tekst" : `${n} teksten`} zelf op je website. Hieronder staat per tekst wat je doet. ${/^Een ander/.test(d.systeem) ? "Deze uitleg werkt voor de meeste websites. Kom" : `Deze uitleg is voor ${d.systeem}. Gebruik je iets anders, of kom`} je er niet uit? Mail me gerust.`;
       $("vooraf").innerHTML = `<div class="kaart"><h2>Voordat je begint</h2><ul>${d.vooraf.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
       $("stappen").innerHTML = d.onderdelen.map((o, i) => `<section class="kaart" data-stap="${esc(o.id)}"><h2>${i + 1}. ${esc(o.titel)}</h2>${o.waarom ? `<p class="sub">${esc(o.waarom)}</p>` : ""}
         <ol>${o.stappen.map(s => `<li>${esc(s)}</li>`).join("")}</ol>${o.blokken.map((b, j) => blokHtml(b, i, j)).join("")}<p><strong>Nakijken:</strong> ${esc(o.check)}</p></section>`).join("");
