@@ -2259,7 +2259,7 @@ function toonLeads(d, bericht = "") {
   const t = d.telling || {};
   $("teller-leads").textContent = d.batches.filter(b => b.status === "wacht_op_start").length || "";
   const rijen = d.pijplijn.map(p => `<tr data-prospect="${esc(p.id)}" style="cursor:pointer">
-      <td>${esc(p.n || "")}</td><td>${esc(p.p || "")}</td><td><span class="label ${p.s === "klant" ? "groen" : p.s === "gescand" ? "oranje" : "grijs"}">${esc(STATUS_NAAM[p.s] || p.s)}</span></td>
+      <td>${esc(p.n || "")}</td><td>${esc(p.p || "")}</td><td><span class="label ${p.s === "klant" ? "groen" : p.s === "gescand" ? "oranje" : "grijs"}">${esc(STATUS_NAAM[p.s] || p.s)}</span>${p.vs ? `<div class="klein">voorkant ${esc(p.v || "?")}, verstuurd ${esc(p.vs.split("-").reverse().join("-"))}</div>` : ""}</td>
       <td>${p.sc ?? "?"}</td><td>${esc(p.g || "")}</td></tr>`).join("");
   $("tab-leads").innerHTML = `
     <h1>Leads</h1>
@@ -2282,7 +2282,7 @@ function toonLeads(d, bericht = "") {
     </div>
     <h2>Kaarten</h2>
     <div class="kaart" id="kaarten-vak">
-      <p class="klein">Van elk geselecteerd bedrijf maakt de code een A5-kaart en keurt hem (nooit een belofte, kop "ChatGPT raadt…" alleen als ChatGPT dat zelf deed). Jij leest na, keurt goed, print en post.</p>
+      <p class="klein">Van elk geselecteerd bedrijf maakt de code een A5-kaart en keurt hem (nooit een belofte, een prijs of de naam van een concurrent, en geen leeg verplicht veld). Alleen de meting van ChatGPT telt: noemde AI het bedrijf ook maar één keer, dan komt er geen kaart. Jij leest na, keurt goed, print en post.</p>
       <p>${["geselecteerd", "kaart_klaar", "goedgekeurd"].map(s => `${esc(STATUS_NAAM[s])}: <b>${t[s] || 0}</b>`).join(" · ")}</p>
       <div class="rij">
         <button class="klein" id="kaarten-maken">Kaarten maken</button>
@@ -2290,7 +2290,8 @@ function toonLeads(d, bericht = "") {
       <div id="kaarten-melding" role="status"></div>
       <div id="kaart-plaats"></div>
       ${d.pijplijn.filter(p => p.s === "kaart_klaar").map(p => `<div class="rij" data-kaart="${esc(p.id)}" style="margin-top:8px">
-        <b style="min-width:0;overflow-wrap:anywhere">${esc(p.n)}</b><span class="klein">${esc(p.p)} · variant ${esc(p.v || "?")}</span>
+        <b style="min-width:0;overflow-wrap:anywhere">${esc(p.n)}</b><span class="klein">${esc(p.p)} · voorkant ${esc(p.v || "?")}</span>
+        ${p.v === "B" ? `<input class="kaart-voornaam" value="${esc(p.vn || "")}" maxlength="30" placeholder="Voornaam (mag leeg)" aria-label="Voornaam voor ${esc(p.n)}" style="width:170px"><button class="licht klein kaart-naam-op">Voornaam opslaan</button>` : ""}
         <button class="licht klein kaart-bekijk">Bekijken</button><button class="klein kaart-goed">Goedkeuren</button><button class="licht klein kaart-af">Afkeuren</button></div>`).join("")}
       <div id="kaart-voorbeeld"></div>
     </div>
@@ -2410,7 +2411,12 @@ async function koppelKaarten(d, bericht) {
       try { const u = await api("prospects?kaart=" + encodeURIComponent(id)); const v = $("kaart-voorbeeld"); v.innerHTML = ""; v.appendChild(kaartFrame(u.html)); }
       catch (e) { alert(e.message); }
     };
+    const vn = rij.querySelector(".kaart-voornaam"); let bewaard = vn ? vn.value : "";   // alleen voorkant B heeft een aanhef
+    if (vn) rij.querySelector(".kaart-naam-op").onclick = async () => {
+      try { await api("prospects", { actie: "voornaam", id, voornaam: vn.value }).then(u => { vn.value = bewaard = u.voornaam; }); melding("groen", "Voornaam opgeslagen. Hieronder zie je de nieuwe kaart."); rij.querySelector(".kaart-bekijk").click(); } catch (e) { alert(e.message); }
+    };
     rij.querySelector(".kaart-goed").onclick = async () => {
+      if (vn && vn.value.trim() !== bewaard) return alert("Sla eerst de voornaam op en bekijk de kaart opnieuw.");
       try { await api("prospects", { actie: "goedkeuren", id }); laadLeads(); } catch (e) { alert(e.message); }
     };
     rij.querySelector(".kaart-af").onclick = async () => {
@@ -2425,20 +2431,21 @@ async function koppelKaarten(d, bericht) {
     const veld = (k, label, type = "text", plaats = "") => `<label class="klein" style="display:block;margin-top:6px">${label}<br><input type="${type}" data-inst="${k}" value="${esc(i[k] || "")}" placeholder="${esc(plaats)}" style="width:100%"></label>`;
     const abRij = (v) => `<tr><td>${v}</td>${["verstuurd", "gescand", "gesprek", "klant", "afgemeld"].map(k => `<td>${ab[v][k]}</td>`).join("")}<td>${ab[v].verstuurd ? Math.round(100 * ab[v].gescand / ab[v].verstuurd) + "%" : "–"}</td></tr>`;
     $("kaart-inst").innerHTML = `<h3>Instellingen kaart</h3>
-      ${veld("afspraak_url", "Afsprakenlink (https://…), achter de tweede QR-code", "url", "https://calendly.com/…")}
+      ${veld("afspraak_url", "Afsprakenlink (https://…), achter de knop op de uitslagpagina", "url", "https://calendly.com/…")}
       ${veld("afzender", "Afzender op de kaart")}
       ${veld("retouradres", "Retouradres op de achterkant (mag leeg blijven; ook een postbus kan)")}
-      ${veld("afzender_email", "Contact-e-mail op de kaart", "email")}
-      ${veld("afmeld_email", "E-mail om af te melden (onderaan de kaart)", "email")}
-      ${veld("tekst_a", "Tekst variant A")}
-      ${veld("tekst_b", "Tekst variant B (leeg = kaarten met B wachten op jou)")}
-      <label class="klein" style="display:block;margin-top:6px"><input type="checkbox" id="inst-namen" ${i.namen_tonen ? "checked" : ""}> Namen van de genoemde concurrenten op de kaart zetten</label>
+      ${veld("afzender_email", "Contact-e-mail (alleen op voorkant B)", "email")}
+      ${veld("afmeld_email", "E-mail om af te melden (op de achterkant; leeg = info@ondrix.nl)", "email")}
+      <p class="klein" style="margin-top:10px">Voorkant A heeft een vaste tekst. Voorkant B is bewaard en staat uit.</p>
+      <label class="klein" style="display:block;margin-top:6px"><input type="checkbox" id="inst-ab" ${i.ab_aan ? "checked" : ""}> A/B-test aan: nieuw gevonden bedrijven krijgen om en om voorkant A en B</label>
+      ${veld("tekst_b", "Eigen zin op voorkant B (alleen nodig als de A/B-test aan staat)")}
+      <p class="klein">Geen prijs en geen namen van concurrenten: de code houdt die kaarten tegen.</p>
       <div class="rij" style="margin-top:8px"><button class="klein" id="inst-opslaan">Opslaan</button><span id="inst-melding" class="klein"></span></div>
       <h3 style="margin-top:16px">A/B-test</h3>
-      <table style="width:100%;border-collapse:collapse"><thead><tr style="text-align:left"><th>Variant</th><th>Verstuurd</th><th>Gescand</th><th>Gesprek</th><th>Klant</th><th>Afgemeld</th><th>Scan-%</th></tr></thead><tbody>${abRij("A")}${abRij("B")}</tbody></table>
-      <p class="klein">Pas na zo'n 50 kaarten per variant zegt dit iets.</p>`;
+      <table style="width:100%;border-collapse:collapse"><thead><tr style="text-align:left"><th>Voorkant</th><th>Verstuurd</th><th>Gescand</th><th>Gesprek</th><th>Klant</th><th>Afgemeld</th><th>Scan-%</th></tr></thead><tbody>${abRij("A")}${abRij("B")}</tbody></table>
+      <p class="klein">Pas na zo'n 50 kaarten per voorkant zegt dit iets.</p>`;
     $("inst-opslaan").onclick = async () => {
-      const instellingen = { namen_tonen: $("inst-namen").checked };
+      const instellingen = { ab_aan: $("inst-ab").checked };
       document.querySelectorAll("[data-inst]").forEach(x => instellingen[x.dataset.inst] = x.value);
       try { await api("prospects", { actie: "instellingen", instellingen }); $("inst-melding").textContent = "Opgeslagen."; }
       catch (e) { $("inst-melding").textContent = e.message; }
@@ -2452,13 +2459,13 @@ async function toonProspect(id, d) {
     const { prospect: p } = await api("prospects?id=" + encodeURIComponent(id));
     const per = Object.entries(p.ai.per || {}).map(([ai, x]) => `${ai === "chatgpt" ? "ChatGPT" : ai === "claude" ? "Claude" : esc(ai)}: ${x.genoemd} van ${x.van} keer genoemd, ${x.anderen} andere bedrijven`).join(" · ");
     vak.innerHTML = `<div class="kaart" style="margin-top:12px">
-      <h3>${esc(p.naam)} <span class="klein">· ${esc(p.plaats)} · KvK ${esc(p.kvk)} · variant ${esc(p.variant)}</span></h3>
+      <h3>${esc(p.naam)} <span class="klein">· ${esc(p.plaats)} · KvK ${esc(p.kvk)} · voorkant ${esc(p.variant)}</span></h3>
       <p>Website: <code>${esc(p.website)}</code> <span class="klein">(gevonden via ${esc(p.website_via)}, bewijs: ${esc(p.website_bewijs)})</span><br>
         <span class="klein">Testbank (v59): is dit echt de site van dit bedrijf?</span>
         <button class="licht klein" data-tbsite="ja">Juiste site</button> <button class="licht klein" data-tbsite="nee">Verkeerde site</button> <span class="klein" id="tbsite-melding"></span></p>
       <p>Vraag: “${esc(p.vraag)}” <span class="klein">(gemeten ${esc(p.gemeten_op)})</span><br>${per}</p>
       <p>Wél genoemd: ${p.ai.concurrenten.map(c => `${esc(c.naam)} <span class="klein">(${c.keer}×, ${esc(c.door.join(" en "))})</span>`).join(", ")}</p>
-      <p>Kop op de kaart: <b>${p.kop === "chatgpt" ? "ChatGPT raadt …" : "AI-assistenten zoals ChatGPT …"}</b></p>
+      ${p.verstuurd_op ? `<p>Kaart verstuurd: <b>voorkant ${esc(p.variant)}</b> op ${esc(String(p.verstuurd_op).slice(0, 10))} · ${p.gescand_op ? `QR gescand op ${esc(String(p.gescand_op).slice(0, 10))}` : "QR nog niet gescand"}</p>` : ""}
       ${p.kaart ? `<p>Kaart: <span class="label ${p.kaart.oordeel === "GOEDGEKEURD" ? "groen" : p.kaart.oordeel === "AFGEKEURD" ? "rood" : "oranje"}">${esc(p.kaart.oordeel)}</span>${p.kaart.redenen.length ? `<br><span class="klein">${p.kaart.redenen.map(esc).join("<br>")}</span>` : ""}</p>` : ""}
       ${(p.scans || []).length ? `<p class="klein">QR-scans: ${p.scans.map(x => `${esc(x.n)} (${esc(String(x.op).slice(0, 10))})`).join(", ")}</p>` : ""}
       ${["geselecteerd", "kaart_klaar"].includes(p.status) ? `<div class="rij"><button class="licht klein" id="prospect-kaart">${p.kaart ? "Kaart opnieuw keuren" : "Kaart maken"}</button></div><div id="prospect-kaart-vak"></div>` : ""}
