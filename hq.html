@@ -228,6 +228,7 @@
     <button data-tab="aanvragen">📥 Aanvragen <span class="teller" id="teller-nieuw"></span></button>
     <button data-tab="afspraken">🤝 Afspraken</button>
     <button data-tab="leads">📮 Leads <span class="teller" id="teller-leads"></span></button>
+    <button data-tab="nachtwerk">🌙 Nachtwerk <span class="teller" id="teller-nachtwerk"></span></button>
     <button data-tab="leren">🧠 Leren <span class="teller" id="teller-leren"></span></button>
     <button data-tab="sites">🔗 Sites &amp; tools</button>
     <button data-tab="instellingen">⚙️ Instellingen</button>
@@ -244,6 +245,7 @@
     <section id="tab-aanvragen" class="verborgen"></section>
     <section id="tab-afspraken" class="verborgen"></section>
     <section id="tab-leads" class="verborgen"></section>
+    <section id="tab-nachtwerk" class="verborgen"></section>
     <section id="tab-leren" class="verborgen"></section>
     <section id="tab-sites" class="verborgen"></section>
     <section id="tab-instellingen" class="verborgen"></section>
@@ -641,6 +643,7 @@ function kostenHtml() {
       ${kosten.bewijs ? balk(kosten.bewijs, "Zinnen nakijken bij pakketten (±3 cent)") : ""}
       ${kosten.prospect ? balk(kosten.prospect, "Bedrijven onderzocht door de lead-agent") : ""}
       ${kosten.telegram && kosten.telegram.aantal ? balk(kosten.telegram, "Telegram-berichten (alarm en test, gratis)") : ""}
+      ${kosten.nachtwerk_github && kosten.nachtwerk_github.aantal ? balk(kosten.nachtwerk_github, "Verslag nachtwerk ophalen bij GitHub (gratis)") : ""}
       ${kosten.google ? balk(kosten.google, "Google-opzoekingen") : ""}
       ${kosten.browser ? (kosten.browser.gekoppeld ? balk(kosten.browser, "Browser-opnames (JavaScript-sites en screenshots)") : '<div class="klein" style="margin:6px 0">Browser nog niet gekoppeld in Cloudflare (binding BROWSER): geen screenshots en JavaScript-sites blijven "onbekend".</div>') : ""}
       <div class="klein" style="margin-top:6px">${esc(kosten.uitleg)}</div>
@@ -2025,6 +2028,7 @@ function alles() {
   planning = maakPlanning();
   const nieuw = leads.filter(l => l.status === "nieuw").length;
   $("teller-nieuw").textContent = nieuw || "";
+  $("teller-nachtwerk").textContent = ((inbox && inbox.punten) || []).filter(p => p.agent === "nachtwerk").length || "";
   toonVandaag(); toonPlanning(); toonAanvragen(); toonAfspraken(); toonSites(); toonInstellingen();
   $("laatst").textContent = "Bijgewerkt " + new Date().toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
 }
@@ -2054,6 +2058,58 @@ const OORDEEL_UITLEG = {
   weet_niet: "Je kunt het niet beoordelen. Ook prima: dan leert de agent van de nameting.",
 };
 let lerenAlles = false;
+
+// =====================================================================
+// NACHTWERK (v78): wat de geplande nachttaak controleerde. De worker haalt het verslag op bij GitHub (src/nachtwerk.js);
+// de nachttaak zelf kan niet bij dit dashboard. Alles uit een verslag is tekst van een AI: altijd via esc().
+// =====================================================================
+let nacht = null;
+const NACHT_UITKOMST = { goed: ["groen", "Alles goed"], let_op: ["oranje", "Aandachtspunten"], mis: ["rood", "Er ging iets mis"] };
+const nachtDag = (id) => new Date(id.slice(0, 10) + "T12:00:00").toLocaleDateString("nl-NL", { weekday: "long", day: "numeric", month: "long" }) + (id.endsWith("-proef") ? " (proef)" : "");
+const nachtLink = (u) => /^https:\/\/github\.com\/Noah1290\/ondrix-ai-spiegel\/pull\/\d+$/.test(u || "") ? u : "";
+async function laadNacht() {
+  if (!nacht) $("tab-nachtwerk").innerHTML = `<h1>Nachtwerk</h1><p class="sub">Laden…</p>`;
+  try { nacht = await api("nachtwerk"); toonNacht(); }
+  catch (e) { $("tab-nachtwerk").innerHTML = `<h1>Nachtwerk</h1><div class="melding rood">Laden mislukt: ${esc(e.message)}</div>`; }
+}
+function nachtInhoud(n) {
+  const v = n.verslag, deel = (kop, html) => html ? `<h3 style="margin:14px 0 4px">${kop}</h3>${html}` : "", punten = (l) => l.length ? `<ul style="margin-left:20px">${l.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
+  const waarschuwing = (n.main || []).length ? `<div class="melding rood"><strong>De hoofdbranch is vannacht veranderd:</strong> ${n.main.map(m => `${esc(m.titel)} (${esc(m.sha)})`).join("; ")}. Was jij dat niet zelf? Zet niets live en vraag Claude Code.</div>` : "";
+  const prs = (n.prs || []).map(p => nachtLink(p.url) ? `<p><a href="${nachtLink(p.url)}" target="_blank" rel="noopener">Bekijk pull request ${esc(p.nr)}: ${esc(p.titel)}</a></p>` : "").join("");
+  if (!v) return waarschuwing + `<div class="melding rood">${n.status === "fout" ? `Ophalen lukte niet: ${esc(n.fout)}.` : "Er kwam geen verslag. Kijk op claude.ai/code of de taak heeft gedraaid."}</div>` + prs;
+  const c = v.controles, regel = (ok, t) => `<li>${ok ? "✅" : "⚠️"} ${t}</li>`, dz = (x) => Math.round((x || 0) / 1000).toLocaleString("nl-NL");
+  const metingen = `<ul style="list-style:none">${c.tests ? regel(!c.tests.rood.length && c.tests.goed === c.tests.totaal, `Tests: ${esc(c.tests.goed)} van ${esc(c.tests.totaal)} geslaagd${c.tests.rood.length ? `. Rood: ${esc(c.tests.rood.join(", "))}` : ""}${c.tests.wisselend.length ? `. Pas de tweede keer goed: ${esc(c.tests.wisselend.join(", "))}` : ""}`) : regel(false, "Tests: geen uitslag")}
+    ${c.sites ? regel(!c.sites.onterecht && !c.sites.niet_gescand, `20 vaste sites: ${esc(c.sites.onterecht)} onterechte meldingen, ${esc(c.sites.niet_gescand)} niet gelukt${c.sites.welke.length ? ` (${esc(c.sites.welke.join("; "))})` : ""}`) : regel(false, "20 vaste sites: geen uitslag")}
+    ${c.paginas.length ? c.paginas.map(p => regel(p.ok, `${esc(p.naam)}: ${p.ok ? "werkt" : `werkt niet goed (code ${esc(p.code ?? "?")})`}`)).join("") : regel(false, "Bereikbaarheid: niet gemeten")}</ul>`;
+  const oordeel = n.oordeel ? `<p style="margin-top:14px">Jouw oordeel: <strong>${n.oordeel.oordeel === "goed" ? "👍 goed" : "👎 fout"}</strong>${n.oordeel.reden ? ` (${esc(n.oordeel.reden)})` : ""} <span class="klein">${esc(n.oordeel.op)}</span></p>`
+    : `<h3 style="margin:14px 0 4px">Was dit goed werk?</h3><input class="nacht-reden" maxlength="300" style="width:100%" placeholder="Waarom? Verplicht bij fout. Geen namen van klanten.">
+      <div class="rij" style="margin-top:8px"><button data-nachtoordeel="goed">👍 Goed</button><button class="licht" data-nachtoordeel="fout">👎 Fout</button></div>`;
+  return waarschuwing + `<p>${esc(v.samenvatting)}</p>${deel("Wat moet jij doen?", (v.jij.length ? punten(v.jij) : prs ? "" : "<p>Niets.</p>") + prs)}${deel("Gemeten", metingen)}
+    ${deel("Gevonden in de code", v.bevindingen.map(b => `<p style="margin-bottom:8px"><span class="label ${b.ernst === "hoog" ? "rood" : b.ernst === "middel" ? "oranje" : "grijs"}">${esc(b.ernst)}</span> <span class="klein" style="overflow-wrap:anywhere">${esc(b.plek)}</span><br>${esc(b.uitleg)}${b.voorstel ? `<br><strong>Voorstel:</strong> ${esc(b.voorstel)}` : ""}</p>`).join(""))}
+    ${deel("Wat ging mis", v.mis.map(m => `<p style="margin-bottom:8px"><strong>${esc(m.wat)}</strong>${m.oorzaak ? `<br>Oorzaak: ${esc(m.oorzaak)}` : ""}${m.geprobeerd ? `<br>Geprobeerd: ${esc(m.geprobeerd)}` : ""}</p>`).join(""))}
+    ${deel("Wat is gedaan", punten(v.gedaan))}${deel("Wat ging goed", punten(v.goed))}${deel("Waarom deze keuze", v.waarom && `<p>${esc(v.waarom)}</p>`)}${deel("Wat kun je hiervan leren", v.leren && `<p>${esc(v.leren)}</p>`)}
+    <p class="klein" style="margin-top:14px">Duur: ${esc(v.minuten ?? "?")} minuten · ${v.verbruik.uit === null ? "verbruik onbekend" : `verbruik: ${dz(v.verbruik.uit)}k tokens geschreven, ${dz(v.verbruik.in)}k gelezen, ${dz(v.verbruik.cache)}k uit het geheugen`}${v.model ? ` · ${esc(v.model)}` : ""}. Hoeveel van je limiet dat is, zie je op claude.ai bij Settings → Usage.</p>${oordeel}`;
+}
+function toonNacht() {
+  const el = $("tab-nachtwerk"), lessen = nacht.nachten.filter(n => n.oordeel && (n.oordeel.reden || n.oordeel.oordeel === "goed"));
+  el.innerHTML = `<h1>Nachtwerk</h1><p class="sub">Elke nacht controleert Claude het project. Hij verandert niets: jij beslist.</p>
+    ${nacht.meldingen.map(m => `<div class="melding ${m.ernstig || m.sleutel.startsWith("geen") ? "rood" : "oranje"}"><strong>${esc(m.titel)}</strong><br>${esc(m.waarom)}</div>`).join("")}
+    ${nacht.sleutel === "ok" ? "" : `<div class="melding oranje">${nacht.sleutel === "ontbreekt" ? "De leessleutel van GitHub ontbreekt nog" : "De leessleutel van GitHub heeft een verkeerde vorm"}. Stappen: <code>nachtwerk/instellen.md</code>.</div>`}
+    ${nacht.nachten.length ? "" : `<div class="kaart">Nog geen verslagen.</div>`}
+    ${nacht.nachten.map((n, i) => { const [kleur, woord] = n.verslag ? NACHT_UITKOMST[n.verslag.uitkomst] || NACHT_UITKOMST.mis : ["rood", "Geen verslag"];
+      return `<details class="kaart" data-nacht="${esc(n.id)}" ${i === 0 ? "open" : ""}><summary style="cursor:pointer;min-height:32px"><strong>${esc(nachtDag(n.id))}</strong> <span class="label ${kleur}">${woord}</span>${n.oordeel ? (n.oordeel.oordeel === "goed" ? " 👍" : " 👎") : ""}</summary><div style="margin-top:10px">${nachtInhoud(n)}</div></details>`; }).join("")}
+    <div class="kaart"><h2 style="margin-top:0">Instellingen</h2>
+      <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="nacht-aan" style="width:auto;margin:0" ${nacht.aan ? "checked" : ""}> Elke ochtend om 07:00 een verslag verwachten</label>
+      <p class="klein">Zet dit aan als de taak elke nacht ingepland staat. Komt er dan geen verslag, dan zie je dat hier en in "Wacht op jou". Dit vinkje start of stopt de taak zelf niet: dat doe je op claude.ai/code.</p>
+      <div class="rij"><button class="licht" id="nacht-ophalen">Verslag nu ophalen</button>${lessen.length ? `<button class="licht" id="nacht-lessen">Kopieer lessen voor Claude Code</button>` : ""}</div></div>`;
+  const doe = async (knop, body) => { knop.disabled = true; try { nacht = await api("nachtwerk", body); toonNacht(); inbox = await api("inbox").catch(() => inbox); alles(); } catch (e) { alert(e.message); knop.disabled = false; if (knop.type === "checkbox") knop.checked = nacht.aan; } };
+  $("nacht-aan").onchange = (e) => doe(e.target, { actie: "instellen", aan: e.target.checked });
+  $("nacht-ophalen").onclick = (e) => doe(e.target, { actie: "ophalen" });
+  if ($("nacht-lessen")) $("nacht-lessen").onclick = async (e) => { await navigator.clipboard.writeText("Verwerk deze lessen in nachtwerk/lessen.md, op een eigen branch met een pull request:\n" + lessen.map(n => `- ${n.id} ${n.oordeel.oordeel}: ${n.oordeel.reden || "zonder toelichting"}${n.verslag ? ` (verslag: ${n.verslag.samenvatting})` : ""}`).join("\n")); e.target.textContent = "Gekopieerd ✓"; };
+  el.querySelectorAll("[data-nachtoordeel]").forEach(k => k.onclick = () => { const d = k.closest("[data-nacht]"), reden = d.querySelector(".nacht-reden").value.trim();
+    if (k.dataset.nachtoordeel === "fout" && !reden) { alert("Schrijf kort op wat er fout was."); return; }
+    doe(k, { actie: "oordeel", id: d.dataset.nacht, oordeel: k.dataset.nachtoordeel, reden }); });
+}
 
 // =====================================================================
 // AGENT-CHAT (v64): de manager-agent meldt wat mislukt, blijft liggen of opvalt, en houdt elke ochtend een werkoverleg.
@@ -2749,6 +2805,7 @@ document.querySelectorAll("nav [data-tab]").forEach(b => b.addEventListener("cli
   document.querySelectorAll("nav [data-tab]").forEach(x => x.classList.toggle("actief", x === b));
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("verborgen", s.id !== "tab-" + b.dataset.tab));
   if (b.dataset.tab === "leren") laadLeren();
+  if (b.dataset.tab === "nachtwerk") laadNacht();
   if (b.dataset.tab === "chat") { toonChat(); laadChat().then(chatGelezen); }
   if (b.dataset.tab === "leads") laadLeads();   // pas laden als je de tab opent (scheelt opslag-leesacties)
   if (b.dataset.tab === "instellingen" && !koppel) laadAlarm();   // verse stand van het alarm (bijv. net de bot-sleutel gezet)
